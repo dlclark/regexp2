@@ -301,3 +301,106 @@ func TestCharSetMayOverlap(t *testing.T) {
 		}
 	}
 }
+
+// TestFoldConstants checks minFold and maxFold against the live unicode
+// tables, the same way Go's regexp/syntax checks its own copy (parse_test.go,
+// TestFoldConstants) — so these bounds don't silently rot across a future
+// Unicode version.
+func TestFoldConstants(t *testing.T) {
+	last := rune(-1)
+	for i := rune(0); i <= unicode.MaxRune; i++ {
+		if unicode.SimpleFold(i) == i {
+			continue
+		}
+		if last == -1 && minFold != i {
+			t.Errorf("minFold=%#U should be %#U", minFold, i)
+		}
+		last = i
+	}
+	if maxFold != last {
+		t.Errorf("maxFold=%#U should be %#U", maxFold, last)
+	}
+}
+
+// bruteForceAddCaseEquivalences is the pre-fix addCaseEquivalences: it walks
+// every rune in every range with no [minFold, maxFold] bound. Kept only in
+// the test so the clipped version can be checked against it for identical
+// output.
+func bruteForceAddCaseEquivalences(c *CharSet, options RegexOptions) {
+	if c.anything {
+		return
+	}
+	rangeCount := len(c.ranges)
+	for i := 0; i < rangeCount; i++ {
+		r := c.ranges[i]
+		for ch := r.First; ch <= r.Last; ch++ {
+			equiv := tryFindCaseEquivalences(ch, options)
+			for _, eq := range equiv {
+				c.ranges = append(c.ranges, SingleRange{First: eq, Last: eq})
+			}
+		}
+	}
+	c.canonicalize()
+}
+
+// TestAddCaseEquivalencesMatchesBruteForce checks that clipping the loop to
+// [minFold, maxFold] (addCaseEquivalences) produces byte-identical output to
+// walking the whole, unbounded range (bruteForceAddCaseEquivalences) — the
+// clip must only skip runes that can never fold, never change the result.
+func TestAddCaseEquivalencesMatchesBruteForce(t *testing.T) {
+	scenarios := []struct {
+		name    string
+		ranges  []SingleRange
+		options RegexOptions
+	}{
+		{"ASCII letters", []SingleRange{{'A', 'Z'}, {'a', 'z'}}, 0},
+		{"ASCII single char", []SingleRange{{'k', 'k'}}, 0},
+		{"Latin-1 supplement", []SingleRange{{0x00C0, 0x00FF}}, 0},
+		{"straddles minFold", []SingleRange{{0x00, 0x50}}, 0},
+		{"straddles maxFold", []SingleRange{{0x1E900, 0x10FFFF}}, 0},
+		{"entirely below minFold", []SingleRange{{0x00, 0x10}}, 0},
+		{"entirely above maxFold", []SingleRange{{0x1F000, 0x1FFFF}}, 0},
+		{"wide class spanning the fold window", []SingleRange{{0x30, 0x2FFFF}}, 0},
+		{"full Unicode range (negated class)", []SingleRange{{0x00, unicode.MaxRune}}, 0},
+		{"full Unicode minus one char", []SingleRange{{0x00, 0x40}, {0x42, unicode.MaxRune}}, 0},
+		{"legacy ECMAScript, wide range", []SingleRange{{0x00, 0x2FFFF}}, ECMAScript},
+		{"ECMAScript|Unicode, wide range", []SingleRange{{0x00, 0x2FFFF}}, ECMAScript | Unicode},
+	}
+
+	for _, s := range scenarios {
+		t.Run(s.name, func(t *testing.T) {
+			got := &CharSet{ranges: append([]SingleRange(nil), s.ranges...)}
+			got.addCaseEquivalences(s.options)
+
+			want := &CharSet{ranges: append([]SingleRange(nil), s.ranges...)}
+			bruteForceAddCaseEquivalences(want, s.options)
+
+			if !got.Equals(want) {
+				t.Errorf("addCaseEquivalences(%v) = %s, want %s (brute force)", s.ranges, got, want)
+			}
+		})
+	}
+}
+
+// BenchmarkAddCaseEquivalencesWideNegatedClass measures a negated,
+// case-insensitive class whose range is almost the whole Unicode space —
+// the shape that made compiling patterns like caniuse.com's CSS selectors
+// slow (go-webengine/engine#452): most of that range (astral planes above
+// maxFold) has no case equivalents at all, so the unclipped loop walked
+// ~990,000 runes just to find that out.
+func BenchmarkAddCaseEquivalencesWideNegatedClass(b *testing.B) {
+	for i := 0; i < b.N; i++ {
+		c := &CharSet{ranges: []SingleRange{{First: 0x00, Last: 0x40}, {First: 0x42, Last: unicode.MaxRune}}}
+		c.addCaseEquivalences(0)
+	}
+}
+
+// BenchmarkAddCaseEquivalencesWideNegatedClassUnclipped is the same shape
+// benchmarked against the pre-fix, unbounded walk, for a direct before/after
+// comparison.
+func BenchmarkAddCaseEquivalencesWideNegatedClassUnclipped(b *testing.B) {
+	for i := 0; i < b.N; i++ {
+		c := &CharSet{ranges: []SingleRange{{First: 0x00, Last: 0x40}, {First: 0x42, Last: unicode.MaxRune}}}
+		bruteForceAddCaseEquivalences(c, 0)
+	}
+}
