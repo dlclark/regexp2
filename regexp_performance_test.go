@@ -90,6 +90,36 @@ func BenchmarkCategoryMatch(b *testing.B) {
 	}
 }
 
+// BenchmarkWideUnicodeRangeCaseInsensitiveCompile is an end-to-end benchmark
+// of compiling a real, user-writable case-insensitive pattern whose bracket
+// expression spans a wide explicit Unicode range — e.g. "every printable
+// code point except a few ASCII punctuation characters", a shape that shows
+// up in real CSS/JS selectors (go-webengine/engine#452). Unlike a negated
+// single literal such as `[^A]` (which the parser keeps as a one-rune
+// CharSet plus a negate flag, never a materialized wide range — see
+// addUnitNotone / nodeWithCaseConversion in syntax/parser.go), an explicit
+// multi-character bracket range like this one reaches
+// CharSet.addCaseEquivalences with the full wide range during AST reduction
+// (tree.go), so this is the benchmark that demonstrates the real,
+// end-to-end effect of clipping that loop to [minFold, maxFold]
+// (syntax/charclass.go) rather than measuring the helper in isolation.
+func BenchmarkWideUnicodeRangeCaseInsensitiveCompile(b *testing.B) {
+	for _, tc := range []struct{ name, pattern string }{
+		{"ExplicitWideRange", `(?i)[\x{30}-\x{10FFFF}]`},
+		{"NegatedSingleLiteral", `(?i)[^A]`}, // for comparison: stays cheap regardless of this loop
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			MustCompile(tc.pattern)
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := Compile(tc.pattern); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 func BenchmarkCategoryCompile(b *testing.B) {
 	for _, tc := range []struct{ name, pattern string }{
 		{"Literal", `hello`},
