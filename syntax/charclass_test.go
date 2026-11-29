@@ -358,6 +358,22 @@ func TestAddCaseEquivalencesMatchesBruteForce(t *testing.T) {
 		{"Latin-1 supplement", []SingleRange{{0x00C0, 0x00FF}}, 0},
 		{"straddles minFold", []SingleRange{{0x00, 0x50}}, 0},
 		{"straddles maxFold", []SingleRange{{0x1E900, 0x10FFFF}}, 0},
+		// The case above already contains maxFold's own fold partner (0x1E921)
+		// regardless of the clip bound: its range starts at 0x1E900, which is
+		// the Adlam capital block, so every Adlam pair is already present
+		// before any folding happens, and an off-by-one in the hi clip (e.g.
+		// clipping to maxFold-1) changes nothing observable. This case starts
+		// the range at 0x1E922 (the first Adlam SMALL letter, one past the
+		// last capital) instead: 0x1E943 (maxFold) is the only rune in range
+		// whose fold partner, 0x1E921, is NOT already a member (0x1E921 <
+		// 0x1E922 = lo). Folding needs to walk ch all the way up to and
+		// including maxFold to discover and add 0x1E921; clipping the walk to
+		// maxFold-1 would skip ch=0x1E943 and silently drop 0x1E921 from the
+		// result. Verified by locally changing the `hi = maxFold` clip to
+		// `hi = maxFold - 1` in charclass.go: this case (and only this one)
+		// then fails with a one-rune diff, confirming it is sensitive to the
+		// exact boundary the "straddles maxFold" case above is not.
+		{"straddles maxFold, boundary rune's own fold partner not yet in range", []SingleRange{{0x1E922, 0x10FFFF}}, 0},
 		{"entirely below minFold", []SingleRange{{0x00, 0x10}}, 0},
 		{"entirely above maxFold", []SingleRange{{0x1F000, 0x1FFFF}}, 0},
 		{"wide class spanning the fold window", []SingleRange{{0x30, 0x2FFFF}}, 0},
@@ -382,25 +398,25 @@ func TestAddCaseEquivalencesMatchesBruteForce(t *testing.T) {
 	}
 }
 
-// BenchmarkAddCaseEquivalencesWideNegatedClass measures a negated,
-// case-insensitive class whose range is almost the whole Unicode space —
-// the shape that made compiling patterns like caniuse.com's CSS selectors
-// slow (go-webengine/engine#452): most of that range (astral planes above
+// BenchmarkAddCaseEquivalencesHelperWideRange is a direct, isolated
+// micro-benchmark of addCaseEquivalences on a CharSet built by hand with a
+// range that is almost the whole Unicode space — the shape that made
+// compiling patterns like caniuse.com's CSS selectors slow
+// (go-webengine/engine#452): most of that range (astral planes above
 // maxFold) has no case equivalents at all, so the unclipped loop walked
 // ~990,000 runes just to find that out.
-func BenchmarkAddCaseEquivalencesWideNegatedClass(b *testing.B) {
+//
+// This calls addCaseEquivalences directly and does NOT go through the
+// parser, so it is not a benchmark of any specific regex syntax such as
+// `[^A]`: the parser represents a single negated literal like that as a
+// one-rune CharSet (`{A,A}`) plus a negate flag applied at match time, never
+// as a materialized wide range, so it never reaches this loop with a wide
+// range at all (see nodeWithCaseConversion / addUnitNotone in parser.go).
+// BenchmarkWideUnicodeRangeCaseInsensitiveCompile below benchmarks a real
+// pattern that does reach this loop with a wide range end-to-end.
+func BenchmarkAddCaseEquivalencesHelperWideRange(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		c := &CharSet{ranges: []SingleRange{{First: 0x00, Last: 0x40}, {First: 0x42, Last: unicode.MaxRune}}}
 		c.addCaseEquivalences(0)
-	}
-}
-
-// BenchmarkAddCaseEquivalencesWideNegatedClassUnclipped is the same shape
-// benchmarked against the pre-fix, unbounded walk, for a direct before/after
-// comparison.
-func BenchmarkAddCaseEquivalencesWideNegatedClassUnclipped(b *testing.B) {
-	for i := 0; i < b.N; i++ {
-		c := &CharSet{ranges: []SingleRange{{First: 0x00, Last: 0x40}, {First: 0x42, Last: unicode.MaxRune}}}
-		bruteForceAddCaseEquivalences(c, 0)
 	}
 }
