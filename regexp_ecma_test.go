@@ -2014,3 +2014,71 @@ func TestECMAScriptUnicodeLetterEscapes(t *testing.T) {
 		})
 	}
 }
+
+func TestECMAScriptUnicodeRejectsLoneBrackets(t *testing.T) {
+	// ECMA-262 PatternCharacter excludes ']', '{' and '}', and with the Unicode
+	// flag Annex B's ExtendedPatternCharacter and InvalidBracedQuantifier no
+	// longer apply, so these must be escaped unless '{' starts a quantifier.
+	for _, tc := range []struct {
+		pattern string
+		match   string
+	}{
+		{`]`, "]"},
+		{`a]`, "a]"},
+		{`[a]]`, "a]"},
+		{`(?:a)]`, "a]"},
+		{`{`, "{"},
+		{`}`, "}"},
+		{`a{`, "a{"},
+		{`a{1`, "a{1"},
+		{`a{,2}`, "a{,2}"},
+		{`a{2,1`, "a{2,1"},
+		{`x{a}`, "x{a}"},
+		{`a{1}}`, "a}"},
+		{`a{1,2}{`, "a{"},
+	} {
+		t.Run(tc.pattern, func(t *testing.T) {
+			if _, err := Compile(tc.pattern, ECMAScript|Unicode); err == nil {
+				t.Errorf("Compile(%q, ECMAScript|Unicode) succeeded, want an error", tc.pattern)
+			}
+			if _, err := Compile(tc.pattern, ECMAScript|Unicode|IgnorePatternWhitespace); err == nil {
+				t.Errorf("Compile(%q, ECMAScript|Unicode|IgnorePatternWhitespace) succeeded, want an error", tc.pattern)
+			}
+
+			// Without Unicode, Annex B matches them literally.
+			re, err := Compile(`^(?:`+tc.pattern+`)$`, ECMAScript)
+			if err != nil {
+				t.Fatalf("Compile(%q, ECMAScript) failed: %v", tc.pattern, err)
+			}
+			if matched, err := re.MatchString(tc.match); err != nil || !matched {
+				t.Errorf("MatchString(%q) = %v, %v; want true", tc.match, matched, err)
+			}
+		})
+	}
+
+	// Escaped brackets, brackets in a class and complete quantifiers stay valid.
+	for _, tc := range []struct {
+		pattern string
+		match   string
+	}{
+		{`\]`, "]"},
+		{`\{`, "{"},
+		{`\}`, "}"},
+		{`[{}\]]+`, "{]}"},
+		{`a{2}`, "aa"},
+		{`a{1,}`, "aaa"},
+		{`a{1,2}`, "aa"},
+		{`\u{61}`, "a"},
+		{`\p{L}`, "a"},
+	} {
+		t.Run(tc.pattern, func(t *testing.T) {
+			re, err := Compile(`^(?:`+tc.pattern+`)$`, ECMAScript|Unicode)
+			if err != nil {
+				t.Fatalf("Compile(%q, ECMAScript|Unicode) failed: %v", tc.pattern, err)
+			}
+			if matched, err := re.MatchString(tc.match); err != nil || !matched {
+				t.Errorf("MatchString(%q) = %v, %v; want true", tc.match, matched, err)
+			}
+		})
+	}
+}
