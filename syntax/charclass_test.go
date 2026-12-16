@@ -1,6 +1,8 @@
 package syntax
 
 import (
+	"math/rand/v2"
+	"slices"
 	"testing"
 	"unicode"
 )
@@ -220,6 +222,95 @@ func TestCanonicalizeAllowsFurtherMembers(t *testing.T) {
 		if !set.Contains(missing) || !set.IsAnything() {
 			t.Errorf("adding %U to its complement did not produce the full set", missing)
 		}
+	}
+}
+
+// TestAddRangeMatchesCanonicalize checks that addRange stores exactly the
+// ranges that appending the range and canonicalizing the whole set (the
+// original implementation) would, after every add.
+func TestAddRangeMatchesCanonicalize(t *testing.T) {
+	check := func(t *testing.T, adds []SingleRange) {
+		t.Helper()
+		got, want := &CharSet{}, &CharSet{}
+		for i, r := range adds {
+			got.addRange(r.First, r.Last)
+			want.ranges = append(want.ranges, r)
+			want.canonicalize()
+			if !slices.Equal(got.ranges, want.ranges) || got.anything != want.anything {
+				t.Fatalf("after adding %v: got %v (anything %v), want %v (anything %v)",
+					adds[:i+1], got.ranges, got.anything, want.ranges, want.anything)
+			}
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		adds []SingleRange
+	}{
+		{"single chars ascending", []SingleRange{{'a', 'a'}, {'c', 'c'}, {'e', 'e'}}},
+		{"single chars descending", []SingleRange{{'e', 'e'}, {'c', 'c'}, {'a', 'a'}}},
+		{"duplicates", []SingleRange{{'a', 'a'}, {'c', 'c'}, {'c', 'c'}, {'a', 'a'}}},
+		{"adjacent after last", []SingleRange{{'a', 'c'}, {'e', 'g'}, {'h', 'j'}}},
+		{"adjacent before last", []SingleRange{{'a', 'c'}, {'h', 'j'}, {'e', 'g'}}},
+		{"overlapping last", []SingleRange{{'a', 'c'}, {'e', 'g'}, {'f', 'k'}}},
+		{"contained in last", []SingleRange{{'a', 'c'}, {'e', 'k'}, {'f', 'g'}}},
+		{"same start as last", []SingleRange{{'a', 'c'}, {'e', 'g'}, {'e', 'k'}, {'e', 'f'}}},
+		{"covers earlier ranges", []SingleRange{{'c', 'd'}, {'f', 'g'}, {'i', 'j'}, {'a', 'z'}}},
+		{"bridges two ranges", []SingleRange{{'a', 'c'}, {'e', 'g'}, {'d', 'd'}}},
+		{"word class", []SingleRange{{'0', '9'}, {'A', 'Z'}, {'_', '_'}, {'a', 'z'}, {'-', '-'}, {'.', '.'}}},
+		{"up to max rune", []SingleRange{{0, 10}, {20, 30}, {40, unicode.MaxRune}, {50, 60}, {unicode.MaxRune, unicode.MaxRune}}},
+		{"complement filled in", []SingleRange{{0, '4'}, {'6', unicode.MaxRune}, {'5', '5'}}},
+		{"full range", []SingleRange{{'a', 'b'}, {'d', 'e'}, {0, unicode.MaxRune}, {'x', 'y'}}},
+		{"one range grows to full", []SingleRange{{0, 'z'}, {'a', unicode.MaxRune}}},
+		{"full range first", []SingleRange{{0, unicode.MaxRune}, {'a', 'b'}, {unicode.MaxRune, unicode.MaxRune}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { check(t, tc.adds) })
+	}
+
+	// Random sequences over a few domains: a small one, where most adds
+	// overlap or touch existing ranges, and wider ones near both ends of the
+	// rune domain.
+	rng := rand.New(rand.NewPCG(1, 2))
+	clamp := func(r, lo, hi rune) rune {
+		if r < lo {
+			return lo
+		}
+		if r > hi {
+			return hi
+		}
+		return r
+	}
+	for _, domain := range []struct {
+		name   string
+		lo, hi rune
+	}{
+		{"small", 0, 40},
+		{"ascii", 0, 127},
+		{"low", 0, 0x3000},
+		{"high", unicode.MaxRune - 0x3000, unicode.MaxRune},
+	} {
+		t.Run("random "+domain.name, func(t *testing.T) {
+			for range 2000 {
+				adds := make([]SingleRange, 1+rng.IntN(40))
+				ascending := rng.IntN(3) == 0
+				for i := range adds {
+					first := domain.lo + rng.Int32N(domain.hi-domain.lo+1)
+					if ascending && i > 0 {
+						// Mostly ascending, like a class being parsed, with
+						// some steps back.
+						first = adds[i-1].First + rng.Int32N(8) - 1
+					}
+					last := first
+					if rng.IntN(2) == 0 {
+						last = first + rng.Int32N(10)
+					}
+					first = clamp(first, domain.lo, domain.hi)
+					last = clamp(last, first, domain.hi)
+					adds[i] = SingleRange{First: first, Last: last}
+				}
+				check(t, adds)
+			}
+		})
 	}
 }
 
