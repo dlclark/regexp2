@@ -217,6 +217,42 @@ func TestRE2Word(t *testing.T) {
 
 }
 
+// \b and \B must use the same ASCII word characters as \w in RE2 mode.
+func TestRE2WordBoundary(t *testing.T) {
+	tests := []struct {
+		pattern string
+		input   string
+		want    bool
+	}{
+		{`\b`, "å", false},
+		{`\Bå`, "aå", false},
+		{`a\b`, "aå", true},
+		{`a\B`, "aå", false},
+		{`\ba\b`, "å a å", true},
+		{`\b`, "a", true},
+		{`a\b`, "a_", false},
+	}
+	for _, tt := range tests {
+		r := MustCompile(tt.pattern, RE2)
+		if got, err := r.MatchString(tt.input); err != nil {
+			t.Fatalf("%q on %q: unexpected error: %v", tt.pattern, tt.input, err)
+		} else if got != tt.want {
+			t.Errorf("%q on %q: got %v, want %v", tt.pattern, tt.input, got, tt.want)
+		}
+	}
+}
+
+func TestRegularWordBoundary(t *testing.T) {
+	r := MustCompile(`\b`)
+	if m, _ := r.MatchString("å"); !m {
+		t.Fatal("Expected match")
+	}
+	r = MustCompile(`a\B`)
+	if m, _ := r.MatchString("aå"); !m {
+		t.Fatal("Expected match")
+	}
+}
+
 func TestRegularWord(t *testing.T) {
 	r := MustCompile(`\w`)
 	if m, _ := r.MatchString("å"); !m {

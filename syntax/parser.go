@@ -1814,12 +1814,13 @@ func (p *parser) parseProperty() (string, error) {
 func (p *parser) typeFromCode(ch rune) NodeType {
 	switch ch {
 	case 'b':
-		if p.useOptionE() {
+		// RE2 mode uses the same ASCII word characters for \b as for \w
+		if p.useOptionE() || p.useRE2() {
 			return NtECMABoundary
 		}
 		return NtBoundary
 	case 'B':
-		if p.useOptionE() {
+		if p.useOptionE() || p.useRE2() {
 			return NtNonECMABoundary
 		}
 		return NtNonboundary
