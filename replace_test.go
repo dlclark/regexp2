@@ -283,3 +283,38 @@ func TestReplace_StartAtMidRune(t *testing.T) {
 		t.Fatal("Expected startAt in the middle of a rune to fail")
 	}
 }
+
+func BenchmarkReplace(b *testing.B) {
+	pairs := strings.Repeat("alpha=beta gamma=delta epsilon=zeta ", 50)
+	unicodePairs := strings.Repeat("älpha=bëta gämma=dëlta ", 50)
+	longGroups := strings.Repeat("key"+strings.Repeat("v", 200)+";", 20)
+	as := strings.Repeat("a", 512)
+
+	benchmarks := []struct {
+		name, pattern, input, replacement string
+		opt                               RegexOptions
+	}{
+		{"Swap", `(\w+)=(\w+)`, pairs, "$2=$1", 0},
+		{"SwapUnicode", `(\w+)=(\w+)`, unicodePairs, "$2=$1", 0},
+		{"SwapRTL", `(\w+)=(\w+)`, pairs, "$2=$1", RightToLeft},
+		{"LongGroup", `key(v+);`, longGroups, "<$1>", 0},
+		{"WholeMatch", `\w+=\w+`, pairs, "[$0]", 0},
+		{"LeftPortion", `delta`, pairs[:200], "$`", 0},
+		{"Literal", `(\w+)=(\w+)`, pairs, "x", 0},
+		{"EmptyCapture", `()a`, as, "$1", 0},
+		{"EmptyCapture4", `()a`, as, "$1$1$1$1", 0},
+		{"EmptyCapture16", `()a`, as, strings.Repeat("$1", 16), 0},
+		{"Short", `(\d+)-(\d+)`, "call 555-1234 now", "$2-$1", 0},
+	}
+	for _, bm := range benchmarks {
+		re := MustCompile(bm.pattern, bm.opt)
+		b.Run(bm.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if _, err := re.Replace(bm.input, bm.replacement, -1, -1); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
