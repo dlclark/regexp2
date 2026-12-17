@@ -141,6 +141,37 @@ func BenchmarkCategoryCompile(b *testing.B) {
 	}
 }
 
+// BenchmarkCharClassCompile measures compiling patterns whose character
+// classes are built from many ranges, which is dominated by adding those
+// ranges to the class one at a time.
+func BenchmarkCharClassCompile(b *testing.B) {
+	var manySingles strings.Builder
+	manySingles.WriteString("[")
+	for r := 0x0400; r < 0x0600; r += 2 {
+		fmt.Fprintf(&manySingles, `\u%04X`, r)
+	}
+	manySingles.WriteString("]+")
+
+	for _, tc := range []struct{ name, pattern string }{
+		{"Email", `[\w\-.]+@[\w\-]+\.[a-z]{2,}`},
+		{"CaseInsensitiveEmail", `(?i)[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}`},
+		{"Letter", `\p{L}+`},
+		{"ClassAlternation", `(?:[a-z]+|[A-Z][a-z]*|[0-9]{1,3}|[_\-.]+|[!#$%&'*+/=?^{|}~]|[À-ÖØ-öø-ÿ]+)+`},
+		{"XMLName", `[:A-Z_a-zÀ-ÖØ-öø-˿Ͱ-ͽͿ-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�][-.0-9:A-Z_a-z·À-ÖØ-öø-ͽͿ-῿‌-‍‿-⁀⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�]*`},
+		{"ManySingleChars", manySingles.String()},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			MustCompile(tc.pattern)
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := Compile(tc.pattern); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 /*
 func BenchmarkReplaceAll(b *testing.B) {
 
