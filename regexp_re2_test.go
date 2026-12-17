@@ -3,6 +3,7 @@ package regexp2
 import (
 	"regexp"
 	"testing"
+	"unicode"
 )
 
 func TestRE2CompatCapture(t *testing.T) {
@@ -274,6 +275,43 @@ func TestRE2Word(t *testing.T) {
 
 }
 
+// With IgnoreCase, RE2 mode's \w also matches U+017F and U+212A (they fold to
+// s and k), and \W is the complement of that, like in Go's regexp.
+func TestRE2WordIgnoreCase(t *testing.T) {
+	tests := []struct {
+		pattern string
+		input   string
+		want    bool
+	}{
+		{`(?i)\W`, "k", false},
+		{`(?i)\W`, "K", false},
+		{`(?i)\W`, "s", false},
+		{`(?i)\W`, "S", false},
+		{`(?i)\W`, "\u017f", false},
+		{`(?i)\W`, "\u212a", false},
+		{`(?i)\W`, "-", true},
+		{`(?i)\W`, "\u00e9", true},
+		{`(?i)[\W]`, "k", false},
+		{`(?i)[\W]`, "S", false},
+		{`(?i)[\W]`, "\u212a", false},
+		{`(?i)[\W]`, "-", true},
+		{`(?i)[^\W]`, "k", true},
+		{`(?i)[^\W]`, "\u212a", true},
+		{`(?i)\w`, "\u212a", true},
+		{`(?i)\w`, "-", false},
+		{`\W`, "k", false},
+		{`\W`, "\u212a", true},
+	}
+	for _, tt := range tests {
+		r := MustCompile(tt.pattern, RE2)
+		if got, err := r.MatchString(tt.input); err != nil {
+			t.Fatalf("%q on %q: unexpected error: %v", tt.pattern, tt.input, err)
+		} else if got != tt.want {
+			t.Errorf("%q on %q: got %v, want %v", tt.pattern, tt.input, got, tt.want)
+		}
+	}
+}
+
 func TestRegularWord(t *testing.T) {
 	r := MustCompile(`\w`)
 	if m, _ := r.MatchString("å"); !m {
@@ -333,3 +371,134 @@ func TestRE2EndZ_Singleline(t *testing.T) {
 		t.Fatal("Expected no match")
 	}
 }*/
+
+// In RE2 mode with IgnoreCase the word classes must agree with Go's regexp for
+// every rune: Go folds the positive class and then complements it, so \W and
+// [:^word:] exclude i, I, k, K, s, S, U+017F and U+212A but include U+0130 and
+// U+0131.
+func TestRE2IgnoreCaseWordClassesMatchGo(t *testing.T) {
+	bodies := []string{
+		`\w`, `\W`, `[\w]`, `[\W]`, `[^\w]`, `[^\W]`,
+		`[[:word:]]`, `[[:^word:]]`, `[^[:word:]]`, `[^[:^word:]]`,
+		`[\W\w]`, `[\w\W]`, `[\Wk]`, `[\WI]`, `[^\Wk]`, `[^\WI]`, `[\W\d]`, `[^\W\d]`,
+		`[\Wİ]`, `[^\Wı]`, `[a-z\W]`, `[^a-z\W]`, `[[:^word:]k]`, `[\W[:^word:]]`,
+		`[\w[:^word:]]`, `[\W[:word:]]`, `[^\W[:^word:]]`,
+		`[[:^alpha:]]`, `[[:^alnum:]]`, `[[:^upper:]]`, `[[:^lower:]]`, `[[:^punct:]]`, `[[:^xdigit:]]`, `[^[:^alpha:]]`, `[[:^alpha:]k]`,
+		// Plain classes, which no longer go through the lowercase mapping.
+		`[a-z]`, `[^a-z]`, `[İ]`, `[^ı]`, `[À-ÿ]`, `[Ā-ſ]`, `[ǅ]`, `[ẞ]`, `[Σ]`, `[Ⅰ-Ⅿ]`, `[K]`,
+	}
+	maxRune := rune(unicode.MaxRune)
+	if testing.Short() {
+		maxRune = 0x2FFFF
+	}
+	for _, withOption := range []bool{false, true} {
+		for _, body := range bodies {
+			goRe := regexp.MustCompile(`(?i)^(?:` + body + `)$`)
+			var re *Regexp
+			if withOption {
+				re = MustCompile(`^(?:`+body+`)$`, RE2|IgnoreCase)
+			} else {
+				re = MustCompile(`(?i)^(?:`+body+`)$`, RE2)
+			}
+			mismatches := 0
+			for r := rune(0); r <= maxRune; r++ {
+				if r >= 0xD800 && r <= 0xDFFF {
+					continue
+				}
+				in := string(r)
+				got, err := re.MatchString(in)
+				if err != nil {
+					t.Fatalf("%s: %v", body, err)
+				}
+				if want := goRe.MatchString(in); got != want {
+					if mismatches++; mismatches <= 5 {
+						t.Errorf("%s (option %v) on %U: got %v, want %v", body, withOption, r, got, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestRE2IgnoreCaseWordClassFolding(t *testing.T) {
+	const all = "IiKkSs\u017f\u212a\u0130\u0131"
+	tests := []struct {
+		pattern, matches string
+	}{
+		{`\W`, "\u0130\u0131"},
+		{`[\W]`, "\u0130\u0131"},
+		{`[^\W]`, "IiKkSs\u017f\u212a"},
+		{`[[:^word:]]`, "\u0130\u0131"},
+		{`[\W\w]`, all},
+		{`[\w\W]`, all},
+		{`[\W-[\w]]`, "\u0130\u0131"},
+		{`[a-z-[\w\W]]`, ""},
+		{`[\w\W-[\w]]`, "\u0130\u0131"},
+		{`[\w-[\W]]`, "IiKkSs\u017f\u212a"},
+		{`[a-z-[\W]]`, "IiKkSs\u017f\u212a"},
+		{`[\W-[k]]`, "\u0130\u0131"},
+		{`[İ]`, "\u0130"},
+		{`[ı]`, "\u0131"},
+		{`[\WI]`, "Ii\u0130\u0131"},
+	}
+	for _, tt := range tests {
+		re := MustCompile(`^(?:`+tt.pattern+`)$`, RE2|IgnoreCase)
+		for _, r := range all {
+			want := false
+			for _, m := range tt.matches {
+				want = want || m == r
+			}
+			if got, err := re.MatchString(string(r)); err != nil || got != want {
+				t.Errorf("%s on %U: got %v, %v; want %v", tt.pattern, r, got, err, want)
+			}
+		}
+	}
+}
+
+func TestRE2IgnoreCaseWordClassInPattern(t *testing.T) {
+	tests := []struct {
+		pattern, input string
+		want           bool
+	}{
+		{`[\W]x`, "kx", false},
+		{`[\W]x`, "\u212ax", false},
+		{`[\W]x`, "-x", true},
+		{`(?:\W|q)+x`, "s\u017fx", false},
+		{`(?:\W|q)+x`, "-q-x", true},
+		{`\Wx`, "sx", false},
+	}
+	for _, tt := range tests {
+		re := MustCompile(`(?i)`+tt.pattern, RE2)
+		if got, err := re.MatchString(tt.input); err != nil || got != tt.want {
+			t.Errorf("%s on %q: got %v, %v; want %v", tt.pattern, tt.input, got, err, tt.want)
+		}
+	}
+}
+
+// Without IgnoreCase nothing changes, and ECMAScript keeps its own classes.
+func TestRE2IgnoreCaseWordClassOptions(t *testing.T) {
+	for _, pattern := range []string{`\W`, `[\W]`, `[[:^word:]]`} {
+		re := MustCompile(`^`+pattern+`$`, RE2)
+		for _, r := range "kKsS\u017f\u212aiI" {
+			if m, _ := re.MatchString(string(r)); m && r < 0x80 {
+				t.Errorf("%s matches %q without IgnoreCase", pattern, r)
+			}
+			if m, _ := re.MatchString(string(r)); !m && r > 0x80 {
+				t.Errorf("%s does not match %U without IgnoreCase", pattern, r)
+			}
+		}
+	}
+}
+
+func BenchmarkRE2IgnoreCaseWordClassCompile(b *testing.B) {
+	for _, pattern := range []string{`(?i)\W`, `(?i)[\W]`, `(?i)[^\w]`, `(?i)[\W\w]`, `(?i)[[:^word:]]`} {
+		b.Run(pattern, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if _, err := Compile(pattern, RE2); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

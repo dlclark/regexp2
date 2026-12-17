@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -886,6 +887,41 @@ func ecmaWordClass(options RegexOptions, negate bool) *CharSet {
 		set.ranges = appendECMAComplement(nil, set.ranges)
 	}
 	return &set
+}
+
+// re2FoldedWordRanges returns the ranges of RE2's \w with IgnoreCase: the ASCII
+// word characters and everything they fold to, which includes U+017F and
+// U+212A. The result is shared and must not be modified.
+var re2FoldedWordRanges = sync.OnceValue(func() []SingleRange {
+	set := ECMAWordClass().Copy()
+	set.addCaseEquivalences(RE2 | IgnoreCase)
+	return set.ranges
+})
+
+// re2WordClass returns \w or \W for RE2 mode. Like Go's regexp/syntax, with
+// IgnoreCase it folds the positive class first and complements that, so \W
+// is the folded set with the negate flag and never matches s, k, U+017F or
+// U+212A. The caller must not fold it again.
+func re2WordClass(ignoreCase, negate bool) *CharSet {
+	if !ignoreCase {
+		if negate {
+			return NotECMAWordClass()
+		}
+		return ECMAWordClass()
+	}
+	return &CharSet{ranges: slices.Clone(re2FoldedWordRanges()), negate: negate}
+}
+
+// addRE2FoldedWord adds \w, or its complement for \W and [:^word:], with
+// IgnoreCase. The ranges are already closed under case folding, so the
+// complement must not be folded again.
+func (c *CharSet) addRE2FoldedWord(negate bool) {
+	ranges := re2FoldedWordRanges()
+	if negate {
+		c.addRanges(appendECMAComplement(nil, ranges))
+	} else {
+		c.addRanges(ranges)
+	}
 }
 
 func (c *CharSet) addSubtraction(sub *CharSet) {
