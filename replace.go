@@ -219,7 +219,11 @@ func replaceRunnerLTR(regex *Regexp, data *syntax.ReplacerData, input string, st
 			writeUnmatched(buf, input, &d, prevat, local)
 		}
 		prevat = local + m.RuneLength
-		replacementImpl(data, buf, m)
+		if d.ascii {
+			replacementImplASCII(data, buf, m, input)
+		} else {
+			replacementImpl(data, buf, m)
+		}
 
 		count--
 		if count == 0 {
@@ -341,6 +345,39 @@ func replacementImpl(data *syntax.ReplacerData, buf *bytes.Buffer, m *Match) {
 			}
 		}
 	}
+}
+
+// replacementImplASCII is replacementImpl for ASCII input. Rune indexes
+// are byte indexes there, so text is copied from input directly.
+func replacementImplASCII(data *syntax.ReplacerData, buf *bytes.Buffer, m *Match, input string) {
+	for _, r := range data.Rules {
+
+		if r >= 0 { // string lookup
+			buf.WriteString(data.Strings[r])
+		} else if r < -replaceSpecials { // group lookup
+			groupValueAppendASCII(buf, m, -replaceSpecials-1-r, input)
+		} else {
+			switch -replaceSpecials - 1 - r { // special insertion patterns
+			case replaceLeftPortion:
+				buf.WriteString(input[:m.runeSliceIndex()])
+			case replaceRightPortion:
+				buf.WriteString(input[m.runeSliceIndex()+m.RuneLength:])
+			case replaceLastGroup:
+				groupValueAppendASCII(buf, m, m.GroupCount()-1, input)
+			case replaceWholeString:
+				buf.WriteString(input)
+			}
+		}
+	}
+}
+
+func groupValueAppendASCII(buf *bytes.Buffer, m *Match, groupnum int, input string) {
+	c := m.matchcount[groupnum]
+	if c == 0 {
+		return
+	}
+	index := m.matches[groupnum][(c-1)*2]
+	buf.WriteString(input[index : index+m.matches[groupnum][(c*2)-1]])
 }
 
 func replacementImplRTL(data *syntax.ReplacerData, al *[]string, m *Match) {
