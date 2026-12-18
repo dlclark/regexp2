@@ -1814,13 +1814,21 @@ func (p *parser) parseProperty() (string, error) {
 func (p *parser) typeFromCode(ch rune) NodeType {
 	switch ch {
 	case 'b':
+		// ECMAScript wins when both options are set, as for \w.
 		if p.useOptionE() {
 			return NtECMABoundary
+		}
+		// RE2 boundaries are always ASCII, even with IgnoreCase and Unicode.
+		if p.useRE2() {
+			return NtASCIIBoundary
 		}
 		return NtBoundary
 	case 'B':
 		if p.useOptionE() {
 			return NtNonECMABoundary
+		}
+		if p.useRE2() {
+			return NtNonASCIIBoundary
 		}
 		return NtNonboundary
 	case 'A':
@@ -2927,7 +2935,7 @@ func isQuantifier(ch rune) bool {
 // Returns false for assertions, which cannot be quantified in ECMAScript except for lookaheads without the Unicode option.
 func (p *parser) isECMAQuantifiable(n *RegexNode) bool {
 	switch n.T {
-	case NtBol, NtEol, NtBeginning, NtEndZ, NtEnd, NtBoundary, NtNonboundary, NtECMABoundary, NtNonECMABoundary:
+	case NtBol, NtEol, NtBeginning, NtEndZ, NtEnd, NtBoundary, NtNonboundary, NtECMABoundary, NtASCIIBoundary, NtNonECMABoundary, NtNonASCIIBoundary:
 		return false
 	case NtPosLook, NtNegLook:
 		return n.Options&RightToLeft == 0 && !p.useOptionU()
