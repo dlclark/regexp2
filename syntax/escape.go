@@ -28,7 +28,9 @@ func Escape(input string) string {
 const meta = `\.+*?()|[]{}^$# `
 
 func escape(b *bytes.Buffer, r rune, force bool) {
-	if unicode.IsPrint(r) {
+	// A \u escape consumes exactly four hex digits. Supplementary
+	// runes are literal characters even when they aren't printable.
+	if r > 0xffff || unicode.IsPrint(r) {
 		if strings.ContainsRune(meta, r) || force {
 			b.WriteRune('\\')
 		}
@@ -61,6 +63,9 @@ func escape(b *bytes.Buffer, r rune, force bool) {
 			break
 		}
 		b.WriteString(`\u`)
+		if r < 0x1000 {
+			b.WriteByte('0')
+		}
 		b.WriteString(strconv.FormatInt(int64(r), 16))
 	}
 }

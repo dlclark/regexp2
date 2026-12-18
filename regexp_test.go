@@ -446,6 +446,23 @@ func assertByteRange(t *testing.T, name string, c byteRanger, wantIndex, wantLen
 	}
 }
 
+func TestEscapeNonPrintingUnicode(t *testing.T) {
+	for _, input := range []string{"\u061c", "\u061ca", "\U000e0001"} {
+		pattern := Escape(input)
+		if got, err := Unescape(pattern); err != nil || got != input {
+			t.Errorf("Unescape(%q) = %q, %v; want %q", pattern, got, err, input)
+		}
+		re, err := Compile("^" + pattern + "$")
+		if err != nil {
+			t.Errorf("Compile(%q): %v", pattern, err)
+			continue
+		}
+		if ok, err := re.MatchString(input); err != nil || !ok {
+			t.Errorf("pattern %q failed to match %q: %v", pattern, input, err)
+		}
+	}
+}
+
 func TestEscapeUnescape_Basic(t *testing.T) {
 	s1 := "#$^*+(){}<>\\|. "
 	s2 := Escape(s1)
