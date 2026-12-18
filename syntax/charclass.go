@@ -501,6 +501,13 @@ func IsECMAWordCharWithOptions(options RegexOptions, r rune) bool {
 		(r == '\u017F' || r == '\u212A') && hasECMAWordCharExtras(options)
 }
 
+// isASCIIWordChar reports whether r is in [0-9A-Za-z_], the word characters of
+// RE2 \b and \B. Unlike a case-insensitive \w, they never include U+017F or
+// U+212A.
+func isASCIIWordChar(r rune) bool {
+	return 'A' <= r && r <= 'Z' || 'a' <= r && r <= 'z' || '0' <= r && r <= '9' || r == '_'
+}
+
 func hasECMAWordCharExtras(options RegexOptions) bool {
 	return options&(IgnoreCase|Unicode) == IgnoreCase|Unicode
 }

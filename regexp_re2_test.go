@@ -1,7 +1,10 @@
 package regexp2
 
 import (
+	"regexp"
+	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestRE2CompatCapture(t *testing.T) {
@@ -312,3 +315,167 @@ func TestRE2EndZ_Singleline(t *testing.T) {
 		t.Fatal("Expected no match")
 	}
 }*/
+
+// goMatchIndexes returns the rune offsets of every match of pattern in input
+// using Go's regexp package, which regexp2 in RE2 mode should agree with.
+func goMatchIndexes(pattern, input string) [][2]int {
+	re := regexp.MustCompile(pattern)
+	var out [][2]int
+	for _, loc := range re.FindAllStringIndex(input, -1) {
+		out = append(out, [2]int{utf8.RuneCountInString(input[:loc[0]]), utf8.RuneCountInString(input[:loc[1]])})
+	}
+	return out
+}
+
+func regexp2MatchIndexes(t *testing.T, pattern string, options RegexOptions, input string) [][2]int {
+	t.Helper()
+	re, err := Compile(pattern, options)
+	if err != nil {
+		t.Fatalf("Compile(%q, %v): %v", pattern, options, err)
+	}
+	var out [][2]int
+	m, err := re.FindStringMatch(input)
+	for ; m != nil && err == nil; m, err = re.FindNextMatch(m) {
+		out = append(out, [2]int{m.RuneIndex, m.RuneIndex + m.RuneLength})
+	}
+	if err != nil {
+		t.Fatalf("matching %q on %q: %v", pattern, input, err)
+	}
+	return out
+}
+
+// \b and \B stay strictly ASCII in RE2 mode, even with IgnoreCase and
+// Unicode, whose folding adds U+017F and U+212A to Go's case-insensitive \w.
+// Match positions must agree with Go's regexp.
+func TestRE2WordBoundaryMatchesGo(t *testing.T) {
+	patterns := []string{
+		`\b`, `\B`, `a\b`, `a\B`, `\ba`, `\Ba`, `\bk`, `\Bk`, `k\b`, `k\B`, `s\b`, `s\B`,
+		`\w+\b`, `\w+\B`, `\d+\b`, `\d+\B`, `é+\b`, `é+\B`, `.\b.`, `.\B.`,
+		`(?:\b|x)`, `(?:\B)+`, `\S*\bk`, `\S*\Bk`, `\b(?:ab|cd)`, `\B(?:ab|cd)`, `(?:^|\b)a`, `a+?\b`, `\w+?\b`, `[^\x00-\x7f]+\b`, `[A-Za-z0-9_]+\b`, `\p{L}+\b`, `foo\bbar`, `foo\Bbar`, `[a-z]+\b`, `漢+\b`,
+	}
+	inputs := []string{
+		"", "a", "a\u212a", "a\u212a", "\u212aa", "aſ", "ſa", "a\u212a b", "\u212a ſ", "k", "s", "k\u212a", "sſ", "x\u212a", "xſ",
+		"å", "aå", "åa", "a å", "é漢", "ééé漢", "ééé a", "abc def", "_1 2_", "123abc", "!@#", "I İ ı i", "a\nb",
+	}
+	for _, options := range []RegexOptions{RE2, RE2 | IgnoreCase, RE2 | Unicode, RE2 | IgnoreCase | Unicode} {
+		for _, pattern := range patterns {
+			goPattern := pattern
+			if options&IgnoreCase != 0 {
+				goPattern = "(?i)" + pattern
+			}
+			for _, input := range inputs {
+				want := goMatchIndexes(goPattern, input)
+				got := regexp2MatchIndexes(t, pattern, options, input)
+				if len(want) != len(got) {
+					t.Errorf("%q options %v on %q: got %v, want %v", pattern, options, input, got, want)
+					continue
+				}
+				for i := range want {
+					if want[i] != got[i] {
+						t.Errorf("%q options %v on %q: got %v, want %v", pattern, options, input, got, want)
+						break
+					}
+				}
+			}
+		}
+	}
+}
+
+// Scoped and inline options must not change the word characters of \b and \B.
+func TestRE2WordBoundaryScopedOptions(t *testing.T) {
+	tests := []struct {
+		pattern string
+		options RegexOptions
+		input   string
+		want    bool
+	}{
+		{`a\b`, RE2 | IgnoreCase | Unicode, "a\u212a", true},
+		{`a\b`, RE2 | IgnoreCase | Unicode, "a\u017f", true},
+		{`a\B`, RE2 | IgnoreCase | Unicode, "a\u212a", false},
+		{`(?i)a\b`, RE2 | Unicode, "a\u212a", true},
+		{`(?iu:a\b)`, RE2, "a\u212a", true},
+		{`(?iu:a\b)`, RE2, "a\u017f", true},
+		{`(?iu:a\B)`, RE2, "a\u212a", false},
+		{`(?iu:a\B)`, RE2, "ab", true},
+		{`(?iu:\b)a`, RE2, "a", true},
+		{`a(?iu:\b)`, RE2, "a\u212a", true},
+		{`\Bb`, RE2 | IgnoreCase | Unicode, "ab", true},
+		{`\Bb`, RE2 | IgnoreCase | Unicode, "b", false},
+		{`a\B`, RE2, "ab", true},
+		{`a\B`, RE2, "a ", false},
+	}
+	for _, tt := range tests {
+		re := MustCompile(tt.pattern, tt.options)
+		if got, err := re.MatchString(tt.input); err != nil || got != tt.want {
+			t.Errorf("%q options %v on %q: got %v, %v; want %v", tt.pattern, tt.options, tt.input, got, err, tt.want)
+		}
+	}
+}
+
+// With both RE2 and ECMAScript the ECMAScript word boundaries apply, so with
+// IgnoreCase and Unicode the Kelvin sign and long s are word characters.
+func TestRE2ECMAScriptWordBoundaryPrecedence(t *testing.T) {
+	tests := []struct {
+		pattern string
+		options RegexOptions
+		input   string
+		want    bool
+	}{
+		{`a\b`, RE2 | ECMAScript | IgnoreCase | Unicode, "a\u212a", false},
+		{`a\B`, RE2 | ECMAScript | IgnoreCase | Unicode, "a\u212a", true},
+		{`a\b`, RE2 | ECMAScript | IgnoreCase, "a\u212a", true},
+		{`a\b`, RE2 | ECMAScript | Unicode, "a\u212a", true},
+		{`a\b`, ECMAScript | IgnoreCase | Unicode, "a\u212a", false},
+		{`a\b`, RE2 | IgnoreCase | Unicode, "a\u212a", true},
+	}
+	for _, tt := range tests {
+		re := MustCompile(tt.pattern, tt.options)
+		if got, err := re.MatchString(tt.input); err != nil || got != tt.want {
+			t.Errorf("%q options %v on %q: got %v, %v; want %v", tt.pattern, tt.options, tt.input, got, err, tt.want)
+		}
+	}
+}
+
+// A loop followed by \b can give back characters only between two characters
+// of the loop, where \b never holds, so the loop is atomic whether or not the
+// loop's character is an ASCII word character.
+func TestRE2WordBoundaryAtomicLoop(t *testing.T) {
+	for _, pattern := range []string{`\d+\b`, `é+\b`, `\w+\b`, `\W+\b`, `漢+\b`} {
+		re := MustCompile(pattern, RE2)
+		if dump := re.code.Dump(); !strings.Contains(dump, "loopatomic") {
+			t.Errorf("%q: loop before \\b is not atomic:\n%s", pattern, dump)
+		}
+	}
+	// \B holds between two characters of the loop, so the loop must backtrack.
+	for _, pattern := range []string{`\d+\B`, `é+\B`} {
+		re := MustCompile(pattern, RE2)
+		if dump := re.code.Dump(); strings.Contains(dump, "loopatomic") {
+			t.Errorf("%q: loop before \\B must not be atomic:\n%s", pattern, dump)
+		}
+	}
+}
+
+func BenchmarkRE2WordBoundaryAtomicLoop(b *testing.B) {
+	for _, bc := range []struct{ name, pattern, input string }{
+		{"NonASCIIWordLoop", `é+\b`, strings.Repeat("é", 4096) + "漢"},
+		{"DigitLoop", `\d+\b`, strings.Repeat("1", 4096) + "x"},
+	} {
+		re := MustCompile(bc.pattern, RE2)
+		b.Run(bc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if _, err := re.MatchString(bc.input); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestRE2WordBoundaryOpcodeNames(t *testing.T) {
+	for pattern, want := range map[string]string{`a\b`: "ASCIIBoundary", `a\B`: "NonASCIIBoundary"} {
+		if dump := MustCompile(pattern, RE2).code.Dump(); !strings.Contains(dump, want+"(") && !strings.Contains(dump, want+"\n") {
+			t.Errorf("%q: dump has no %s:\n%s", pattern, want, dump)
+		}
+	}
+}

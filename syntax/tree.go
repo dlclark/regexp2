@@ -134,6 +134,10 @@ const (
 	// clears capture M before an iteration, with backtracking restore.
 	// Unlike a reference or balancing group, this does not observe its value.
 	NtResetCapture NodeType = 48
+	// \b and \B with the RE2 word characters, which are always [0-9A-Za-z_]
+	// regardless of IgnoreCase and Unicode.
+	NtASCIIBoundary    NodeType = 49
+	NtNonASCIIBoundary NodeType = 50
 )
 
 func newRegexNode(t NodeType, opt RegexOptions) *RegexNode {
@@ -471,6 +475,14 @@ func (node *RegexNode) processNode(subsequent *RegexNode) {
 	}
 }
 
+// hasUniformASCIIWordness reports whether the characters of set are either all
+// or all not in [0-9A-Za-z_]. An RE2 \b never holds between two characters of
+// such a set.
+func hasUniformASCIIWordness(set *CharSet) bool {
+	return set.Equals(ECMAWordClass()) || set.Equals(ECMADigitClass()) ||
+		!set.MayOverlap(ECMAWordClass()) || !set.MayOverlap(NotECMAWordClass())
+}
+
 func (n *RegexNode) reduce() *RegexNode {
 	// Remove IgnoreCase option from everything except a Backreference and an
 	// ECMAScript \b or \B whose word characters depend on it
@@ -783,7 +795,7 @@ func (n *RegexNode) hasOnlyIntrinsicallyAtomicBranches() bool {
 func (n *RegexNode) isIntrinsicallyAtomic() bool {
 	switch n.T {
 	case NtOne, NtNotone, NtSet, NtMulti, NtRef, NtGrapheme,
-		NtBol, NtEol, NtBoundary, NtNonboundary, NtECMABoundary, NtNonECMABoundary,
+		NtBol, NtEol, NtBoundary, NtNonboundary, NtECMABoundary, NtASCIIBoundary, NtNonECMABoundary, NtNonASCIIBoundary,
 		NtBeginning, NtStart, NtEndZ, NtEnd, NtNothing, NtEmpty, NtUpdateBumpalong, NtResetCapture,
 		NtOneloopatomic, NtNotoneloopatomic, NtSetloopatomic,
 		NtPosLook, NtNegLook, NtAtomic:
@@ -1059,7 +1071,10 @@ func (n *RegexNode) canBeMadeAtomic(subsequent *RegexNode, iterateNullableSubseq
 				(subsequent.IsNotoneloopFamily() && subsequent.M == 0 && n.Ch == subsequent.Ch) ||
 				(subsequent.IsSetloopFamily() && subsequent.M == 0 && !subsequent.Set.CharIn(n.Ch)) ||
 				(subsequent.T == NtBoundary && n.M > 0 && IsWordChar(n.Ch)) ||
-				(subsequent.T == NtECMABoundary && n.M > 0 && IsECMAWordCharWithOptions(subsequent.Options, n.Ch)) {
+				(subsequent.T == NtECMABoundary && n.M > 0 && IsECMAWordCharWithOptions(subsequent.Options, n.Ch)) ||
+				// Both neighbors of each position backtracking gives back are n.Ch, which is a word
+				// character or not, so an RE2 \b never holds there.
+				(subsequent.T == NtASCIIBoundary && n.M > 0) {
 				goto end
 			}
 
@@ -1094,7 +1109,8 @@ func (n *RegexNode) canBeMadeAtomic(subsequent *RegexNode, iterateNullableSubseq
 			if (subsequent.IsOneloopFamily() && subsequent.M == 0 && !n.Set.CharIn(subsequent.Ch)) ||
 				(subsequent.IsSetloopFamily() && subsequent.M == 0 && !subsequent.Set.MayOverlap(n.Set)) ||
 				(subsequent.T == NtBoundary && n.M > 0 && (n.Set.Equals(WordClass()) || n.Set.Equals(DigitClass()))) ||
-				(subsequent.T == NtECMABoundary && n.M > 0 && (n.Set.Equals(ECMAWordClass()) || n.Set.Equals(ECMADigitClass()))) {
+				(subsequent.T == NtECMABoundary && n.M > 0 && (n.Set.Equals(ECMAWordClass()) || n.Set.Equals(ECMADigitClass()))) ||
+				(subsequent.T == NtASCIIBoundary && n.M > 0 && hasUniformASCIIWordness(n.Set)) {
 				// The loop can be made atomic based on this subsequent node, but we'll need to evaluate the next one as well.
 				goto end
 			}
@@ -2067,8 +2083,8 @@ func (n *RegexNode) ComputeMinLength() int {
 		// For groups, we just delegate to the sole child.
 		return n.Children[0].ComputeMinLength()
 	case NtEmpty, NtNothing, NtResetCapture,
-		NtBeginning, NtBol, NtBoundary, NtECMABoundary, NtEnd, NtEndZ, NtEol,
-		NtNonboundary, NtNonECMABoundary, NtStart, NtNegLook, NtPosLook, NtRef:
+		NtBeginning, NtBol, NtBoundary, NtECMABoundary, NtASCIIBoundary, NtEnd, NtEndZ, NtEol,
+		NtNonboundary, NtNonECMABoundary, NtNonASCIIBoundary, NtStart, NtNegLook, NtPosLook, NtRef:
 		// Nothing to match. In the future, we could potentially use Nothing to say that the min length
 		// is infinite, but that would require a different structure, as that would only apply if the
 		// Nothing match is required in all cases (rather than, say, as one branch of an alternation).
@@ -2161,8 +2177,8 @@ func (n *RegexNode) computeMaxLength() int {
 		// For groups, we just delegate to the sole child.
 		return n.Children[0].computeMaxLength()
 	case NtEmpty, NtNothing, NtUpdateBumpalong, NtResetCapture,
-		NtBeginning, NtBol, NtBoundary, NtECMABoundary, NtEnd, NtEndZ, NtEol,
-		NtNonboundary, NtNonECMABoundary, NtStart, NtNegLook, NtPosLook:
+		NtBeginning, NtBol, NtBoundary, NtECMABoundary, NtASCIIBoundary, NtEnd, NtEndZ, NtEol,
+		NtNonboundary, NtNonECMABoundary, NtNonASCIIBoundary, NtStart, NtNegLook, NtPosLook:
 		//zero-width
 		return 0
 
@@ -2198,6 +2214,7 @@ var typeStr = []string{
 	"UpdateBumpalong",
 	"Grapheme",
 	"ResetCapture",
+	"ASCIIBoundary", "NonASCIIBoundary",
 }
 
 func (n *RegexNode) Description() string {
@@ -2358,7 +2375,7 @@ func (n *RegexNode) TryGetOrdinalCaseInsensitiveString(childIndex int, exclusive
 			// anchors
 			(child.T == NtBeginning || child.T == NtBol || child.T == NtStart ||
 				// boundaries
-				child.T == NtBoundary || child.T == NtECMABoundary || child.T == NtNonboundary || child.T == NtNonECMABoundary ||
+				child.T == NtBoundary || child.T == NtECMABoundary || child.T == NtASCIIBoundary || child.T == NtNonboundary || child.T == NtNonECMABoundary || child.T == NtNonASCIIBoundary ||
 				// lookarounds
 				child.T == NtNegLook || child.T == NtPosLook ||
 				// logic
