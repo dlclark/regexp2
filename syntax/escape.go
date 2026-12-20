@@ -10,6 +10,12 @@ import (
 func Escape(input string) string {
 	b := &bytes.Buffer{}
 	for _, r := range input {
+		// A \u escape consumes exactly four hex digits. Keep supplementary
+		// runes literal in patterns, even when they are not printable.
+		if r > 0xffff {
+			b.WriteRune(r)
+			continue
+		}
 		switch r {
 		case ' ':
 			// Hex escapes for space and '#' are valid in every mode,
@@ -28,9 +34,7 @@ func Escape(input string) string {
 const meta = `\.+*?()|[]{}^$# `
 
 func escape(b *bytes.Buffer, r rune, force bool) {
-	// A \u escape consumes exactly four hex digits. Supplementary
-	// runes are literal characters even when they aren't printable.
-	if r > 0xffff || unicode.IsPrint(r) {
+	if unicode.IsPrint(r) {
 		if strings.ContainsRune(meta, r) || force {
 			b.WriteRune('\\')
 		}
