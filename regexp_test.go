@@ -446,6 +446,32 @@ func assertByteRange(t *testing.T, name string, c byteRanger, wantIndex, wantLen
 	}
 }
 
+func TestEscapeNonPrintingUnicode(t *testing.T) {
+	for _, input := range []string{"\u061c", "\u061ca", "\U000e0001", "\U0010ffff"} {
+		pattern := Escape(input)
+		if got, err := Unescape(pattern); err != nil || got != input {
+			t.Errorf("Unescape(%q) = %q, %v; want %q", pattern, got, err, input)
+		}
+		for _, options := range []RegexOptions{None, RE2, ECMAScript, ECMAScript | Unicode} {
+			t.Run(fmt.Sprintf("%q/%v", input, options), func(t *testing.T) {
+				re, err := Compile("^"+pattern+"$", options)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if ok, err := re.MatchString(input); err != nil || !ok {
+					t.Errorf("pattern %q failed to match %q: %v", pattern, input, err)
+				}
+			})
+		}
+	}
+}
+
+func TestCharDescriptionNonPrintingUnicode(t *testing.T) {
+	if got := syntax.CharDescription('\U000e0001'); got != "\\ue0001" {
+		t.Errorf("CharDescription(U+E0001) = %q, want a visible escape", got)
+	}
+}
+
 func TestEscapeUnescape_Basic(t *testing.T) {
 	s1 := "#$^*+(){}<>\\|. "
 	s2 := Escape(s1)
