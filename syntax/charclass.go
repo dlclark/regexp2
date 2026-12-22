@@ -2,6 +2,7 @@ package syntax
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"fmt"
 	"slices"
@@ -774,6 +775,23 @@ const (
 	minFold rune = 0x0041
 	maxFold rune = 0x1E943
 )
+
+// coversFoldWindow reports whether a and b together contain every rune in
+// [minFold, maxFold].
+func coversFoldWindow(a, b []SingleRange) bool {
+	all := slices.Concat(a, b)
+	slices.SortFunc(all, func(x, y SingleRange) int { return cmp.Compare(x.First, y.First) })
+	next := minFold
+	for _, r := range all {
+		if r.First > next {
+			break
+		}
+		if r.Last >= next {
+			next = r.Last + 1
+		}
+	}
+	return next > maxFold
+}
 
 // Adds to the class any case-equivalence versions of characters already
 // in the class. Used for case-insensitivity.

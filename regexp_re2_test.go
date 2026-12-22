@@ -383,6 +383,7 @@ func TestRE2IgnoreCaseWordClassesMatchGo(t *testing.T) {
 		`[\W\w]`, `[\w\W]`, `[\Wk]`, `[\WI]`, `[^\Wk]`, `[^\WI]`, `[\W\d]`, `[^\W\d]`,
 		`[\Wİ]`, `[^\Wı]`, `[a-z\W]`, `[^a-z\W]`, `[[:^word:]k]`, `[\W[:^word:]]`,
 		`[\w[:^word:]]`, `[\W[:word:]]`, `[^\W[:^word:]]`,
+		`[\WA-\x{FFFF}]`, `[A-\x{FFFF}\W]`, `[^\WA-\x{FFFF}]`, `[\WB-\x{FFFF}]`,
 		`[[:^alpha:]]`, `[[:^alnum:]]`, `[[:^upper:]]`, `[[:^lower:]]`, `[[:^punct:]]`, `[[:^xdigit:]]`, `[^[:^alpha:]]`, `[[:^alpha:]k]`,
 		// Plain classes, which no longer go through the lowercase mapping.
 		`[a-z]`, `[^a-z]`, `[İ]`, `[^ı]`, `[À-ÿ]`, `[Ā-ſ]`, `[ǅ]`, `[ẞ]`, `[Σ]`, `[Ⅰ-Ⅿ]`, `[K]`,
@@ -518,8 +519,21 @@ func TestRE2IgnoreCaseWordClassOptions(t *testing.T) {
 	}
 }
 
+func BenchmarkRE2WordClassCompile(b *testing.B) {
+	for _, pattern := range []string{`\w`, `\W`, `\w+\W+`} {
+		b.Run(pattern, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if _, err := Compile(pattern, RE2); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 func BenchmarkRE2IgnoreCaseWordClassCompile(b *testing.B) {
-	for _, pattern := range []string{`(?i)\W`, `(?i)[\W]`, `(?i)[^\w]`, `(?i)[\W\w]`, `(?i)[[:^word:]]`} {
+	for _, pattern := range []string{`(?i)\W`, `(?i)[\W]`, `(?i)[^\w]`, `(?i)[\W\w]`, `(?i)[[:^word:]]`, `(?i)[\WA-\x{FFFF}]`} {
 		b.Run(pattern, func(b *testing.B) {
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {

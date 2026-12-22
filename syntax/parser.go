@@ -1443,15 +1443,16 @@ BreakRecognize:
 
 // re2WordNode returns the node for \w or \W in RE2 mode.
 func (p *parser) re2WordNode(negate bool) *RegexNode {
-	set, options := &CharSet{}, p.options
-	if p.useOptionI() {
-		// Already folded, so the node must not fold it again.
-		set.addRE2FoldedWord(negate)
-		options &^= IgnoreCase
-	} else {
-		set.addWord(true, negate)
+	if !p.useOptionI() {
+		if negate {
+			return newRegexNodeSet(NtSet, p.options, NotECMAWordClass())
+		}
+		return newRegexNodeSet(NtSet, p.options, ECMAWordClass())
 	}
-	return newRegexNodeSet(NtSet, options, set)
+	// Already folded, so the node must not fold it again.
+	set := &CharSet{}
+	set.addRE2FoldedWord(negate)
+	return newRegexNodeSet(NtSet, p.options&^IgnoreCase, set)
 }
 
 // scans backslash specials and basics
@@ -2253,8 +2254,11 @@ func (p *parser) scanCharSet(caseInsensitive, scanOnly bool) (*CharSet, error) {
 	if !scanOnly && caseInsensitive && !p.useOptionE() {
 		if folded != nil {
 			// Go folds the class with simple case folding only. addLowercase
-			// also maps U+0130 to i.
-			cc.addCaseEquivalences(RE2 | IgnoreCase)
+			// also maps U+0130 to i. Folding is skipped if the result will
+			// hold every rune that has a fold anyway.
+			if len(folded.ranges) == 0 || !coversFoldWindow(cc.ranges, folded.ranges) {
+				cc.addCaseEquivalences(RE2 | IgnoreCase)
+			}
 			cc.addRanges(folded.ranges)
 		} else {
 			cc.addLowercase()
