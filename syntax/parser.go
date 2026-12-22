@@ -22,6 +22,10 @@ const (
 	ECMAScript              RegexOptions = 0x0100 // "e"
 	RE2                     RegexOptions = 0x0200 // RE2 compat mode
 	Unicode                 RegexOptions = 0x0400 // "u"
+
+	// ungreedy is RE2's "U" flag, which swaps greedy and lazy quantifiers.
+	// It is only set from inside a pattern in RE2 mode.
+	ungreedy RegexOptions = 0x0800
 )
 
 func optionFromCode(ch rune) RegexOptions {
@@ -917,6 +921,10 @@ func (p *parser) scanRegex() (*RegexNode, error) {
 
 			if min > max {
 				return nil, p.getErr(ErrInvalidRepeatSize)
+			}
+
+			if p.options&ungreedy != 0 && !possessive {
+				lazy = !lazy
 			}
 
 			p.addConcatenate3(lazy, possessive, min, max)
@@ -2317,6 +2325,9 @@ func (p *parser) scanOptions() {
 			off = false
 		default:
 			option := optionFromCode(ch)
+			if ch == 'U' && p.useRE2() && !p.useOptionE() {
+				option = ungreedy
+			}
 			if option == 0 || isOnlyTopOption(option) {
 				return
 			}

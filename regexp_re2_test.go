@@ -547,6 +547,51 @@ func BenchmarkRE2IgnoreCaseWordClassCompile(b *testing.B) {
 	}
 }
 
+func TestRE2UngreedyFlag(t *testing.T) {
+	for _, tc := range []struct {
+		pattern, input, want string
+	}{
+		{`(?U)a+`, "aaa", "a"},
+		{`(?U)a+?`, "aaa", "aaa"},
+		{`(?U)a{1,3}`, "aaa", "a"},
+		{`(?U)[[:alpha:]]*?`, "abc", "abc"},
+		{`(?U)<.*>`, "<a><b>", "<a>"},
+		{`(?U:a+)a+`, "aaaa", "aaaa"},
+		{`x(?U:a+)`, "xaaa", "xa"},
+		{`(?U)x(?-U)a+`, "xaaa", "xaaa"},
+		{`(?U)a++`, "aaa", "aaa"}, // possessive stays possessive
+	} {
+		m, err := MustCompile(tc.pattern, RE2).FindStringMatch(tc.input)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.pattern, err)
+		}
+		if m == nil {
+			t.Fatalf("%s on %q: no match, want %q", tc.pattern, tc.input, tc.want)
+		}
+		if got := m.String(); got != tc.want {
+			t.Errorf("%s on %q: got %q, want %q", tc.pattern, tc.input, got, tc.want)
+		}
+	}
+
+	// U is still the Unicode option without RE2 or together with ECMAScript,
+	// and lowercase u is never the ungreedy flag.
+	for _, tc := range []struct {
+		pattern string
+		options RegexOptions
+	}{
+		{`(?U)a+`, None},
+		{`(?U)a+`, RE2 | ECMAScript},
+		{`(?U:a+)`, RE2 | ECMAScript},
+		{`(?u)a+`, RE2},
+		{`(?u:a+)`, RE2},
+	} {
+		m, err := MustCompile(tc.pattern, tc.options).FindStringMatch("aaa")
+		if err != nil || m == nil || m.String() != "aaa" {
+			t.Errorf("%s with options %#x: got %v, %v", tc.pattern, tc.options, m, err)
+		}
+	}
+}
+
 func TestRE2WordBoundary(t *testing.T) {
 	tests := []struct {
 		pattern string
