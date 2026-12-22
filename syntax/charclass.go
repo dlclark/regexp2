@@ -2,11 +2,13 @@ package syntax
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"fmt"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -774,6 +776,23 @@ const (
 	maxFold rune = 0x1E943
 )
 
+// coversFoldWindow reports whether a and b together contain every rune in
+// [minFold, maxFold].
+func coversFoldWindow(a, b []SingleRange) bool {
+	all := slices.Concat(a, b)
+	slices.SortFunc(all, func(x, y SingleRange) int { return cmp.Compare(x.First, y.First) })
+	next := minFold
+	for _, r := range all {
+		if r.First > next {
+			break
+		}
+		if r.Last >= next {
+			next = r.Last + 1
+		}
+	}
+	return next > maxFold
+}
+
 // Adds to the class any case-equivalence versions of characters already
 // in the class. Used for case-insensitivity.
 func (c *CharSet) addCaseEquivalences(options RegexOptions) {
@@ -886,6 +905,28 @@ func ecmaWordClass(options RegexOptions, negate bool) *CharSet {
 		set.ranges = appendECMAComplement(nil, set.ranges)
 	}
 	return &set
+}
+
+// re2FoldedWordRanges returns the ranges of RE2's \w with IgnoreCase: the ASCII
+// word characters and everything they fold to, which includes U+017F and
+// U+212A. The result is shared and must not be modified.
+var re2FoldedWordRanges = sync.OnceValue(func() []SingleRange {
+	set := ECMAWordClass().Copy()
+	set.addCaseEquivalences(RE2 | IgnoreCase)
+	return set.ranges
+})
+
+// addRE2FoldedWord adds \w, or its complement for \W and [:^word:], with
+// IgnoreCase. The ranges are already closed under case folding, so the caller
+// must not fold them again. The complement is added as ranges, not with the
+// negate flag, so the set can still be merged with others in an alternation.
+func (c *CharSet) addRE2FoldedWord(negate bool) {
+	ranges := re2FoldedWordRanges()
+	if negate {
+		c.addRanges(appendECMAComplement(nil, ranges))
+	} else {
+		c.addRanges(ranges)
+	}
 }
 
 func (c *CharSet) addSubtraction(sub *CharSet) {
