@@ -1,6 +1,7 @@
 package regexp2
 
 import (
+	"regexp"
 	"testing"
 )
 
@@ -141,6 +142,62 @@ func TestRE2NamedAscii_Concat(t *testing.T) {
 	}
 	if m, _ := r.MatchString("5"); !m {
 		t.Fatal("Expected match")
+	}
+}
+
+func TestRE2NamedAsciiDigitAndSpace(t *testing.T) {
+	tests := []struct {
+		pattern string
+		match   []string
+		noMatch []string
+	}{
+		{
+			pattern: `^[[:digit:]]$`,
+			match:   []string{"0", "5", "9"},
+			noMatch: []string{"a", "\u0660", "\u07c0", "\u0966", "\uff10"},
+		},
+		{
+			pattern: `^[[:^digit:]]$`,
+			match:   []string{"a", "\u0660", "\u07c0", "\u0966", "\uff10"},
+			noMatch: []string{"0", "5", "9"},
+		},
+		{
+			pattern: `^[[:space:]]$`,
+			match:   []string{"\t", "\n", "\v", "\f", "\r", " "},
+			noMatch: []string{"a", "\u00a0", "\u1680", "\u2000", "\u2028", "\u2029", "\u202f", "\u3000", "\ufeff"},
+		},
+		{
+			pattern: `^[[:^space:]]$`,
+			match:   []string{"a", "\u00a0", "\u1680", "\u2000", "\u2028", "\u2029", "\u202f", "\u3000", "\ufeff"},
+			noMatch: []string{"\t", "\n", "\v", "\f", "\r", " "},
+		},
+	}
+
+	for _, tt := range tests {
+		for _, opts := range []RegexOptions{RE2, RE2 | IgnoreCase} {
+			stdPrefix := ""
+			if opts&IgnoreCase != 0 {
+				stdPrefix = "(?i)"
+			}
+			std := regexp.MustCompile(stdPrefix + tt.pattern)
+			re := MustCompile(tt.pattern, opts)
+			for _, input := range tt.match {
+				if !std.MatchString(input) {
+					t.Fatalf("stdlib regexp(%q) did not match %q", stdPrefix+tt.pattern, input)
+				}
+				if got, err := re.MatchString(input); err != nil || !got {
+					t.Errorf("pattern %q opts=%v on %q: got %v, %v; want true", tt.pattern, opts, input, got, err)
+				}
+			}
+			for _, input := range tt.noMatch {
+				if std.MatchString(input) {
+					t.Fatalf("stdlib regexp(%q) unexpectedly matched %q", stdPrefix+tt.pattern, input)
+				}
+				if got, err := re.MatchString(input); err != nil || got {
+					t.Errorf("pattern %q opts=%v on %q: got %v, %v; want false", tt.pattern, opts, input, got, err)
+				}
+			}
+		}
 	}
 }
 
