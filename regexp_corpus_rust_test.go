@@ -98,7 +98,8 @@ func rustRegexCompileOptions(tc rustRegexCorpusTest) []CompileOption {
 		strings.Contains(tc.regexRaw, "[:") ||
 		strings.Contains(tc.regexRaw, "$") ||
 		strings.Contains(tc.regexRaw, "(?P<") ||
-		strings.Contains(tc.regexRaw, "(?P=") {
+		strings.Contains(tc.regexRaw, "(?P=") ||
+		strings.Contains(tc.regexRaw, "(?U") {
 		options = append(options, RE2)
 	}
 	return options
@@ -125,9 +126,6 @@ func rustRegexSkipReason(tc rustRegexCorpusTest) string {
 	}
 	if rustRegexOption(tc, "line-terminator") != "" || strings.Contains(tc.regexRaw, "(?R") || strings.Contains(tc.regexRaw, "(?mR") {
 		return "Rust CRLF/line-terminator mode is not supported"
-	}
-	if strings.Contains(tc.regexRaw, "(?U") || strings.Contains(tc.regexRaw, "(?-U") {
-		return "Rust swap-greed mode is not supported"
 	}
 	if strings.Contains(tc.regexRaw, `\b{`) {
 		return "Rust special word-boundary assertions are not supported"

@@ -544,3 +544,36 @@ func BenchmarkRE2IgnoreCaseWordClassCompile(b *testing.B) {
 		})
 	}
 }
+
+func TestRE2UngreedyFlag(t *testing.T) {
+	for _, tc := range []struct {
+		pattern, input, want string
+	}{
+		{`(?U)a+`, "aaa", "a"},
+		{`(?U)a+?`, "aaa", "aaa"},
+		{`(?U)a{1,3}`, "aaa", "a"},
+		{`(?U)[[:alpha:]]*?`, "abc", "abc"},
+		{`(?U)<.*>`, "<a><b>", "<a>"},
+		{`(?U:a+)a+`, "aaaa", "aaaa"},
+		{`x(?U:a+)`, "xaaa", "xa"},
+		{`(?U)x(?-U)a+`, "xaaa", "xaaa"},
+		{`(?U)a++`, "aaa", "aaa"}, // possessive stays possessive
+	} {
+		m, err := MustCompile(tc.pattern, RE2).FindStringMatch(tc.input)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.pattern, err)
+		}
+		if m == nil {
+			t.Fatalf("%s on %q: no match, want %q", tc.pattern, tc.input, tc.want)
+		}
+		if got := m.String(); got != tc.want {
+			t.Errorf("%s on %q: got %q, want %q", tc.pattern, tc.input, got, tc.want)
+		}
+	}
+
+	// Outside RE2 mode U is still the Unicode option.
+	m, err := MustCompile(`(?U)a+`).FindStringMatch("aaa")
+	if err != nil || m == nil || m.String() != "aaa" {
+		t.Errorf("(?U)a+ without RE2: got %v, %v", m, err)
+	}
+}
