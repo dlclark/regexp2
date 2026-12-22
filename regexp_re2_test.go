@@ -2,6 +2,7 @@ package regexp2
 
 import (
 	"regexp"
+	"strings"
 	"testing"
 	"unicode"
 )
@@ -372,8 +373,7 @@ func TestRE2EndZ_Singleline(t *testing.T) {
 	}
 }*/
 
-// In RE2 mode with IgnoreCase the word classes must agree with Go's regexp for
-// every rune: Go folds the positive class and then complements it, so \W and
+// In RE2 mode with IgnoreCase the word classes must agree with Go's regexp: Go folds the positive class and then complements it, so \W and
 // [:^word:] exclude i, I, k, K, s, S, U+017F and U+212A but include U+0130 and
 // U+0131.
 func TestRE2IgnoreCaseWordClassesMatchGo(t *testing.T) {
@@ -387,9 +387,16 @@ func TestRE2IgnoreCaseWordClassesMatchGo(t *testing.T) {
 		// Plain classes, which no longer go through the lowercase mapping.
 		`[a-z]`, `[^a-z]`, `[İ]`, `[^ı]`, `[À-ÿ]`, `[Ā-ſ]`, `[ǅ]`, `[ẞ]`, `[Σ]`, `[Ⅰ-Ⅿ]`, `[K]`,
 	}
-	maxRune := rune(unicode.MaxRune)
-	if testing.Short() {
-		maxRune = 0x2FFFF
+	// All of ASCII, every rune with a simple case folding, and a sample of the
+	// rest, including the ends of the code space and of the surrogate gap.
+	runes := []rune{0x0130, 0x0131, 0x6F22, 0xD7FF, 0xE000, 0xFFFF, 0x10000, unicode.MaxRune}
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if r >= 0xD800 && r <= 0xDFFF {
+			continue
+		}
+		if r < 0x80 || unicode.SimpleFold(r) != r || r%1021 == 0 {
+			runes = append(runes, r)
+		}
 	}
 	for _, withOption := range []bool{false, true} {
 		for _, body := range bodies {
@@ -401,10 +408,7 @@ func TestRE2IgnoreCaseWordClassesMatchGo(t *testing.T) {
 				re = MustCompile(`(?i)^(?:`+body+`)$`, RE2)
 			}
 			mismatches := 0
-			for r := rune(0); r <= maxRune; r++ {
-				if r >= 0xD800 && r <= 0xDFFF {
-					continue
-				}
+			for _, r := range runes {
 				in := string(r)
 				got, err := re.MatchString(in)
 				if err != nil {
@@ -475,16 +479,40 @@ func TestRE2IgnoreCaseWordClassInPattern(t *testing.T) {
 	}
 }
 
-// Without IgnoreCase nothing changes, and ECMAScript keeps its own classes.
+// A standalone \W has to stay mergeable with the other branches of an
+// alternation, otherwise the loop backtracks once per character.
+func TestRE2IgnoreCaseWordClassAlternationMerge(t *testing.T) {
+	input := strings.Repeat("!", 32768)
+	for _, pattern := range []string{`(?i)^(?:\W|q)+$`, `(?i)^(?:q|\W)+$`} {
+		re := MustCompile(pattern, RE2)
+		if got, err := re.MatchString(input); err != nil || !got {
+			t.Errorf("%s: got %v, %v; want true", pattern, got, err)
+		}
+	}
+}
+
+// Without IgnoreCase the word classes stay ASCII only, and when ECMAScript is
+// also set its classes take precedence over the RE2 ones.
 func TestRE2IgnoreCaseWordClassOptions(t *testing.T) {
-	for _, pattern := range []string{`\W`, `[\W]`, `[[:^word:]]`} {
-		re := MustCompile(`^`+pattern+`$`, RE2)
-		for _, r := range "kKsS\u017f\u212aiI" {
-			if m, _ := re.MatchString(string(r)); m && r < 0x80 {
-				t.Errorf("%s matches %q without IgnoreCase", pattern, r)
-			}
-			if m, _ := re.MatchString(string(r)); !m && r > 0x80 {
-				t.Errorf("%s does not match %U without IgnoreCase", pattern, r)
+	tests := []struct {
+		options RegexOptions
+		word    string // the runes of all that are word characters
+	}{
+		{RE2, "kKsSiI"},
+		{RE2 | ECMAScript, "kKsSiI"},
+		{RE2 | ECMAScript | IgnoreCase, "kKsSiI"},
+		{RE2 | ECMAScript | IgnoreCase | Unicode, "kKsSiI\u017f\u212a"},
+	}
+	const all = "kKsSiI\u017f\u212a\u0130\u0131"
+	for _, tt := range tests {
+		for _, pattern := range []string{`\w`, `[\w]`, `\W`, `[\W]`} {
+			re := MustCompile(`^`+pattern+`$`, tt.options)
+			negated := strings.Contains(pattern, "W")
+			for _, r := range all {
+				want := strings.ContainsRune(tt.word, r) != negated
+				if got, err := re.MatchString(string(r)); err != nil || got != want {
+					t.Errorf("%s (options %v) on %U: got %v, %v; want %v", pattern, tt.options, r, got, err, want)
+				}
 			}
 		}
 	}

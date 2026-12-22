@@ -898,23 +898,10 @@ var re2FoldedWordRanges = sync.OnceValue(func() []SingleRange {
 	return set.ranges
 })
 
-// re2WordClass returns \w or \W for RE2 mode. Like Go's regexp/syntax, with
-// IgnoreCase it folds the positive class first and complements that, so \W
-// is the folded set with the negate flag and never matches s, k, U+017F or
-// U+212A. The caller must not fold it again.
-func re2WordClass(ignoreCase, negate bool) *CharSet {
-	if !ignoreCase {
-		if negate {
-			return NotECMAWordClass()
-		}
-		return ECMAWordClass()
-	}
-	return &CharSet{ranges: slices.Clone(re2FoldedWordRanges()), negate: negate}
-}
-
 // addRE2FoldedWord adds \w, or its complement for \W and [:^word:], with
-// IgnoreCase. The ranges are already closed under case folding, so the
-// complement must not be folded again.
+// IgnoreCase. The ranges are already closed under case folding, so the caller
+// must not fold them again. The complement is added as ranges, not with the
+// negate flag, so the set can still be merged with others in an alternation.
 func (c *CharSet) addRE2FoldedWord(negate bool) {
 	ranges := re2FoldedWordRanges()
 	if negate {

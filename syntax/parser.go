@@ -1441,13 +1441,17 @@ BreakRecognize:
 	return nil, p.getErr(ErrUnrecognizedGrouping, string(p.pattern[start:p.textpos()]))
 }
 
-// re2WordNode returns the node for \w or \W in RE2 mode. With IgnoreCase the
-// set is already folded, so the node does not carry IgnoreCase to fold it again.
+// re2WordNode returns the node for \w or \W in RE2 mode.
 func (p *parser) re2WordNode(negate bool) *RegexNode {
+	set, options := &CharSet{}, p.options
 	if p.useOptionI() {
-		return newRegexNodeSet(NtSet, p.options&^IgnoreCase, re2WordClass(true, negate))
+		// Already folded, so the node must not fold it again.
+		set.addRE2FoldedWord(negate)
+		options &^= IgnoreCase
+	} else {
+		set.addWord(true, negate)
 	}
-	return newRegexNodeSet(NtSet, p.options, re2WordClass(false, negate))
+	return newRegexNodeSet(NtSet, options, set)
 }
 
 // scans backslash specials and basics
@@ -2069,10 +2073,8 @@ func (p *parser) scanCharSet(caseInsensitive, scanOnly bool) (*CharSet, error) {
 							cc.addRanges(ecmaWordClass(p.options, ch == 'W').ranges)
 						} else if folded != nil {
 							folded.addRE2FoldedWord(ch == 'W')
-						} else if p.useRE2() {
-							cc.addWord(true, ch == 'W')
 						} else {
-							cc.addWord(false, ch == 'W')
+							cc.addWord(p.useRE2(), ch == 'W')
 						}
 					}
 				}
@@ -2149,7 +2151,9 @@ func (p *parser) scanCharSet(caseInsensitive, scanOnly bool) (*CharSet, error) {
 				if !scanOnly && p.useRE2() {
 					// look up the name since these are valid for RE2
 					// add the group based on the name
-					if folded != nil && negate && nm != "digit" && nm != "space" {
+					if folded != nil && nm == "word" {
+						folded.addRE2FoldedWord(negate)
+					} else if folded != nil && negate && nm != "digit" && nm != "space" {
 						// Fold the positive class, then complement it.
 						var positive CharSet
 						if !positive.addNamedASCII(nm, false) {
