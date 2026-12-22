@@ -471,3 +471,35 @@ func TestRegisteredEngineKnownLeftContextSlices(t *testing.T) {
 		t.Fatalf("MatchString = %v, %v", ok, err)
 	}
 }
+
+func TestUnmatchedGroupAfterSlicedDecode(t *testing.T) {
+	tests := []struct {
+		name    string
+		pattern string
+		input   string
+	}{
+		{"ascii prefix unicode suffix", `a(b)?`, "xa\u00e9"},
+		{"unicode prefix ascii suffix", `a(b)?`, "\u00e9a"},
+		{"ascii prefix ascii suffix", `a(b)?`, "xa"},
+		{"balancing group popped empty", `(?<a>x)(?<-a>y)`, "\u00e9xy\u732b"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, err := MustCompile(tt.pattern).FindStringMatch(tt.input)
+			if err != nil || m == nil {
+				t.Fatalf("match = %v, %v", m, err)
+			}
+			g := m.GroupByNumber(1)
+			if got := g.String(); got != "" {
+				t.Fatalf("String() = %q, want empty", got)
+			}
+			if got := g.Runes(); len(got) != 0 {
+				t.Fatalf("Runes() = %q, want empty", got)
+			}
+			if idx, length := g.ByteRange(); idx != 0 || length != 0 {
+				t.Fatalf("ByteRange() = (%d, %d), want (0, 0)", idx, length)
+			}
+		})
+	}
+}
