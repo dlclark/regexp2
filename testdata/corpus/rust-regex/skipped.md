@@ -10,7 +10,6 @@ The raw TOML corpus files are checked in unchanged. The runner skips these categ
 - `anchored = true`: Rust anchored automata mode is not exposed by regexp2.
 - `bounds = [...]`: bounded search end is not exposed by regexp2.
 - `line-terminator = ...` and `(?mR)`: Rust CRLF/line-terminator mode is not supported.
-- `(?U)` and `(?-U)`: Rust swap-greed mode is not supported.
 - `\b{start}`, `\b{end}`, `\b{start-half}`, and `\b{end-half}`: Rust special word-boundary assertions are not supported.
 - `search-kind = "overlapping"` and `search-kind = "earliest"`: these Rust search modes are not exposed by regexp2.
 - `match-kind = "all"`: Rust all-match mode is not equivalent to normal leftmost-first regexp matching.

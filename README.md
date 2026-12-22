@@ -275,6 +275,7 @@ The default mode uses .NET-style syntax and matching features subject to the [co
 * allow character escape sequences to have defaults. For example, by default `\_` isn't a known character escape and will fail to compile, but in RE2 mode it will match the literal character `_`
 * support RE2-style literal quoting with `\Q...\E`
 * support possessive quantifiers (`*+`, `++`, `?+`, and `{m,n}+`) as a regexp2 extension
+* support the RE2 ungreedy flag `(?U)`, which swaps greedy and lazy quantifiers. Without `RE2`, or with both `RE2` and `ECMAScript`, `U` keeps its meaning as the Unicode option. Lowercase `u` is always the Unicode option.
  
 ```go
 re := regexp2.MustCompile(`Your RE2-compatible pattern`, regexp2.RE2)
