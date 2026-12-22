@@ -2,9 +2,11 @@ package regexp2
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"unicode"
+	"unicode/utf8"
 )
 
 func TestRE2CompatCapture(t *testing.T) {
@@ -534,6 +536,171 @@ func BenchmarkRE2WordClassCompile(b *testing.B) {
 
 func BenchmarkRE2IgnoreCaseWordClassCompile(b *testing.B) {
 	for _, pattern := range []string{`(?i)\W`, `(?i)[\W]`, `(?i)[^\w]`, `(?i)[\W\w]`, `(?i)[[:^word:]]`, `(?i)[\WA-\x{FFFF}]`} {
+		b.Run(pattern, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if _, err := Compile(pattern, RE2); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestRE2WordBoundary(t *testing.T) {
+	tests := []struct {
+		pattern string
+		input   string
+		want    bool
+	}{
+		{`\b`, "å", false},
+		{`\Bå`, "aå", false},
+		{`a\b`, "aå", true},
+		{`a\B`, "aå", false},
+		{`\ba\b`, "å a å", true},
+		{`\b`, "a", true},
+		{`a\b`, "a_", false},
+	}
+	for _, tt := range tests {
+		r := MustCompile(tt.pattern, RE2)
+		if got, err := r.MatchString(tt.input); err != nil {
+			t.Fatalf("%q on %q: unexpected error: %v", tt.pattern, tt.input, err)
+		} else if got != tt.want {
+			t.Errorf("%q on %q: got %v, want %v", tt.pattern, tt.input, got, tt.want)
+		}
+	}
+}
+
+func TestRE2WordBoundaryInvalidRunes(t *testing.T) {
+	tests := []struct {
+		pattern string
+		input   []rune
+	}{
+		{`^[^\W]+\b`, []rune{'1', -1}},
+		{`^[^\D]+\b`, []rune{'1', utf8.MaxRune + 1}},
+	}
+	for _, tt := range tests {
+		re := MustCompile(tt.pattern, RE2)
+		if ok, err := re.MatchRunes(tt.input); err != nil || !ok {
+			t.Errorf("%q on %v: got %v, %v; want true, nil",
+				tt.pattern, tt.input, ok, err)
+		}
+	}
+}
+
+func TestRegularWordBoundary(t *testing.T) {
+	r := MustCompile(`\b`)
+	if m, _ := r.MatchString("å"); !m {
+		t.Fatal("Expected match")
+	}
+	r = MustCompile(`a\B`)
+	if m, _ := r.MatchString("aå"); !m {
+		t.Fatal("Expected match")
+	}
+}
+
+func TestRE2WordBoundaryMatchesGo(t *testing.T) {
+	patterns := []string{
+		`\b`, `\B`, `a\b`, `a\B`, `\ba`, `\Ba`, `\bk`, `\Bk`, `k\b`, `k\B`, `s\b`, `s\B`,
+		`\w+\b`, `\w+\B`, `\d+\b`, `\d+\B`, `é+\b`, `é+\B`, `.\b.`, `.\B.`,
+		`(?:\b|x)`, `(?:\B)+`, `\S*\bk`, `\S*\Bk`, `\b(?:ab|cd)`, `\B(?:ab|cd)`, `(?:^|\b)a`, `a+?\b`, `\w+?\b`, `[^\x00-\x7f]+\b`, `[A-Za-z0-9_]+\b`, `\p{L}+\b`, `foo\bbar`, `foo\Bbar`, `[a-z]+\b`, `漢+\b`,
+		// Loops over sets, which must only be atomic when \b can't hold inside them.
+		`\W+\b`, `\D+\b`, `\s+\b`, `\S+\b`, `[^\w]+\b`, `[^\W]+\b`, `[^\s]+\b`, `[^a]+\b`, `[^\d_]+\b`, "[k\u212a]+\\b", `[[:alpha:]é]+\b`,
+	}
+	inputs := []string{
+		"", "a", "a\u212a", "a\u212a", "\u212aa", "aſ", "ſa", "a\u212a b", "\u212a ſ", "k", "s", "k\u212a", "sſ", "x\u212a", "xſ",
+		"å", "aå", "åa", "a å", "é漢", "ééé漢", "ééé a", "abc def", "_1 2_", "123abc", "!@#", "I İ ı i", "a\nb",
+	}
+	for _, options := range []RegexOptions{RE2, RE2 | IgnoreCase, RE2 | Unicode, RE2 | IgnoreCase | Unicode} {
+		for _, pattern := range patterns {
+			goPattern := pattern
+			if options&IgnoreCase != 0 {
+				goPattern = "(?i)" + pattern
+			}
+			goRe := regexp.MustCompile(goPattern)
+			re := MustCompile(pattern, options)
+			for _, input := range inputs {
+				want := goRe.FindAllStringIndex(input, -1)
+				got, err := re.FindAllStringIndex(input, -1)
+				if err != nil || !slices.EqualFunc(got, want, slices.Equal) {
+					t.Errorf("%q options %v on %q: got %v, %v; want %v", pattern, options, input, got, err, want)
+				}
+			}
+		}
+	}
+}
+
+func TestRE2WordBoundaryScopedOptions(t *testing.T) {
+	tests := []struct {
+		pattern string
+		options RegexOptions
+		input   string
+		want    bool
+	}{
+		{`a\b`, RE2 | IgnoreCase | Unicode, "a\u212a", true},
+		{`a\b`, RE2 | IgnoreCase | Unicode, "a\u017f", true},
+		{`a\B`, RE2 | IgnoreCase | Unicode, "a\u212a", false},
+		{`(?i)a\b`, RE2 | Unicode, "a\u212a", true},
+		{`(?iu:a\b)`, RE2, "a\u212a", true},
+		{`(?iu:a\b)`, RE2, "a\u017f", true},
+		{`(?iu:a\B)`, RE2, "a\u212a", false},
+		{`(?iu:a\B)`, RE2, "ab", true},
+		{`(?iu:\b)a`, RE2, "a", true},
+		{`a(?iu:\b)`, RE2, "a\u212a", true},
+		{`\Bb`, RE2 | IgnoreCase | Unicode, "ab", true},
+		{`\Bb`, RE2 | IgnoreCase | Unicode, "b", false},
+		{`a\B`, RE2, "ab", true},
+		{`a\B`, RE2, "a ", false},
+	}
+	for _, tt := range tests {
+		re := MustCompile(tt.pattern, tt.options)
+		if got, err := re.MatchString(tt.input); err != nil || got != tt.want {
+			t.Errorf("%q options %v on %q: got %v, %v; want %v", tt.pattern, tt.options, tt.input, got, err, tt.want)
+		}
+	}
+}
+
+func TestRE2ECMAScriptWordBoundaryPrecedence(t *testing.T) {
+	tests := []struct {
+		pattern string
+		options RegexOptions
+		input   string
+		want    bool
+	}{
+		{`a\b`, RE2 | ECMAScript | IgnoreCase | Unicode, "a\u212a", false},
+		{`a\B`, RE2 | ECMAScript | IgnoreCase | Unicode, "a\u212a", true},
+		{`a\b`, RE2 | ECMAScript | IgnoreCase, "a\u212a", true},
+		{`a\b`, RE2 | ECMAScript | Unicode, "a\u212a", true},
+		{`a\b`, ECMAScript | IgnoreCase | Unicode, "a\u212a", false},
+		{`a\b`, RE2 | IgnoreCase | Unicode, "a\u212a", true},
+	}
+	for _, tt := range tests {
+		re := MustCompile(tt.pattern, tt.options)
+		if got, err := re.MatchString(tt.input); err != nil || got != tt.want {
+			t.Errorf("%q options %v on %q: got %v, %v; want %v", tt.pattern, tt.options, tt.input, got, err, tt.want)
+		}
+	}
+}
+
+func BenchmarkRE2WordBoundaryAtomicLoop(b *testing.B) {
+	for _, bc := range []struct{ name, pattern, input string }{
+		{"NonASCIIWordLoop", `é+\b`, strings.Repeat("é", 4096) + "漢"},
+		{"DigitLoop", `\d+\b`, strings.Repeat("1", 4096) + "x"},
+	} {
+		re := MustCompile(bc.pattern, RE2)
+		b.Run(bc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if _, err := re.MatchString(bc.input); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkRE2WordBoundaryCompile(b *testing.B) {
+	for _, pattern := range []string{`\p{ASCII_Hex_Digit}+\b`, `\W+\b`, `\p{L}+\b`} {
 		b.Run(pattern, func(b *testing.B) {
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
