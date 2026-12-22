@@ -571,9 +571,21 @@ func TestRE2UngreedyFlag(t *testing.T) {
 		}
 	}
 
-	// Outside RE2 mode U is still the Unicode option.
-	m, err := MustCompile(`(?U)a+`).FindStringMatch("aaa")
-	if err != nil || m == nil || m.String() != "aaa" {
-		t.Errorf("(?U)a+ without RE2: got %v, %v", m, err)
+	// U is still the Unicode option without RE2 or together with ECMAScript,
+	// and lowercase u is never the ungreedy flag.
+	for _, tc := range []struct {
+		pattern string
+		options RegexOptions
+	}{
+		{`(?U)a+`, None},
+		{`(?U)a+`, RE2 | ECMAScript},
+		{`(?U:a+)`, RE2 | ECMAScript},
+		{`(?u)a+`, RE2},
+		{`(?u:a+)`, RE2},
+	} {
+		m, err := MustCompile(tc.pattern, tc.options).FindStringMatch("aaa")
+		if err != nil || m == nil || m.String() != "aaa" {
+			t.Errorf("%s with options %#x: got %v, %v", tc.pattern, tc.options, m, err)
+		}
 	}
 }
