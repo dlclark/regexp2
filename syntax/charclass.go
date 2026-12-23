@@ -934,6 +934,26 @@ func (c *CharSet) addSubtraction(sub *CharSet) {
 }
 
 func (c *CharSet) addRange(chMin, chMax rune) {
+	// Ranges are usually added in ascending order while a class is parsed.
+	// c.ranges is canonical (sorted, with no overlapping or adjacent ranges),
+	// so a range that starts at or after the start of the last one can be
+	// appended or merged into it directly, giving the same result as
+	// canonicalize without re-sorting every range on each add. Sets of one
+	// range take the general path, as canonicalize may turn them into
+	// "anything".
+	if n := len(c.ranges); n > 1 {
+		last := &c.ranges[n-1]
+		if chMin > last.Last+1 {
+			c.ranges = append(c.ranges, SingleRange{First: chMin, Last: chMax})
+			return
+		}
+		if chMin >= last.First {
+			if chMax > last.Last {
+				last.Last = chMax
+			}
+			return
+		}
+	}
 	c.ranges = append(c.ranges, SingleRange{First: chMin, Last: chMax})
 	c.canonicalize()
 }
