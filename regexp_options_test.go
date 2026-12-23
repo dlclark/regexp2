@@ -190,6 +190,10 @@ func TestIgnoreCase_ClassSubtraction(t *testing.T) {
 		{`(?i)[a-z-[^b]]+`, "aBc", "B"},
 		{`(?i)[a-z-[a-c-[b]]]+`, "ABcd", "B"},
 		{`(?i)[\s\S-[b]]+`, "Bac", "ac"},
+		// Simple folding maps the Kelvin sign to k, but U+0130 to nothing.
+		{`(?i)[a-z-[\u212a]]+`, "jkK\u212a", "j"},
+		{`(?i)[a-z-[\u0130]]+`, "iI", "iI"},
+		{`(?i)[a-z-[\u0100-\u0140]]+`, "iI", "iI"},
 		// The leading set has to leave out both cases too.
 		{`(?i)(?(x)y*|[a-z-[b]])a`, "Baya", "ya"},
 		{`[a-z-[b]]+`, "Bac", "ac"},

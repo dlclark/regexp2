@@ -793,6 +793,41 @@ func coversFoldWindow(a, b []SingleRange) bool {
 	return next > maxFold
 }
 
+// wideFoldRange is the length from which addCaseEquivalences goes through
+// foldPairs instead of looking up every rune of a range.
+const wideFoldRange = 1024
+
+type foldPair struct{ ch, equiv rune }
+
+// foldPairs returns every rune that has a case equivalent with each of its
+// equivalents, sorted by rune. Only a wide range needs it, so it is not built
+// before one is used. The result is shared and must not be modified.
+var foldPairs = sync.OnceValue(func() []foldPair {
+	var pairs []foldPair
+	add := func(ch rune) {
+		for eq := unicode.SimpleFold(ch); eq != ch; eq = unicode.SimpleFold(eq) {
+			pairs = append(pairs, foldPair{ch, eq})
+		}
+	}
+	for _, r := range unicode.CaseRanges {
+		for ch := rune(r.Lo); ch <= rune(r.Hi); ch++ {
+			add(ch)
+		}
+	}
+	// Some lowercase letters only have a fold, like U+00DF and U+FB05.
+	for _, r := range unicode.Ll.R16 {
+		for ch := rune(r.Lo); ch <= rune(r.Hi); ch += rune(r.Stride) {
+			if unicode.ToUpper(ch) == ch && unicode.ToLower(ch) == ch {
+				add(ch)
+			}
+		}
+	}
+	slices.SortFunc(pairs, func(a, b foldPair) int {
+		return cmp.Or(cmp.Compare(a.ch, b.ch), cmp.Compare(a.equiv, b.equiv))
+	})
+	return slices.Compact(pairs)
+})
+
 // Adds to the class any case-equivalence versions of characters already
 // in the class. Used for case-insensitivity.
 func (c *CharSet) addCaseEquivalences(options RegexOptions) {
@@ -825,6 +860,18 @@ func (c *CharSet) addCaseEquivalences(options RegexOptions) {
 		}
 		if hi > maxFold {
 			hi = maxFold
+		}
+
+		if hi-lo >= wideFoldRange {
+			pairs := foldPairs()
+			i, _ := slices.BinarySearchFunc(pairs, lo, func(p foldPair, ch rune) int { return cmp.Compare(p.ch, ch) })
+			for ; i < len(pairs) && pairs[i].ch <= hi; i++ {
+				ch, eq := pairs[i].ch, pairs[i].equiv
+				if (eq < lo || eq > hi) && IsCaseEquivalent(ch, eq, options) {
+					c.ranges = append(c.ranges, SingleRange{First: eq, Last: eq})
+				}
+			}
+			continue
 		}
 
 		// For the (now bounded) range, add any additional ranges necessary

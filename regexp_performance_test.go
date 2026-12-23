@@ -107,6 +107,7 @@ func BenchmarkWideUnicodeRangeCaseInsensitiveCompile(b *testing.B) {
 	for _, tc := range []struct{ name, pattern string }{
 		{"ExplicitWideRange", `(?i)[\x{30}-\x{10FFFF}]`},
 		{"NegatedSingleLiteral", `(?i)[^A]`}, // for comparison: stays cheap regardless of this loop
+		{"SubtractedWideRange", `(?i)[\s\S-[\u0000-\uFFFF]]`},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			MustCompile(tc.pattern)

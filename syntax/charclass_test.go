@@ -1,6 +1,7 @@
 package syntax
 
 import (
+	"slices"
 	"testing"
 	"unicode"
 )
@@ -322,6 +323,20 @@ func TestFoldConstants(t *testing.T) {
 	}
 }
 
+func TestFoldPairs(t *testing.T) {
+	var want []foldPair
+	for ch := minFold; ch <= maxFold; ch++ {
+		equiv := tryFindCaseEquivalences(ch, 0)
+		slices.Sort(equiv)
+		for _, eq := range equiv {
+			want = append(want, foldPair{ch, eq})
+		}
+	}
+	if got := foldPairs(); !slices.Equal(got, want) {
+		t.Errorf("foldPairs has %d pairs that differ from the %d of unicode.SimpleFold", len(got), len(want))
+	}
+}
+
 // bruteForceAddCaseEquivalences is the pre-fix addCaseEquivalences: it walks
 // every rune in every range with no [minFold, maxFold] bound. Kept only in
 // the test so the clipped version can be checked against it for identical
@@ -381,6 +396,11 @@ func TestAddCaseEquivalencesMatchesBruteForce(t *testing.T) {
 		{"full Unicode minus one char", []SingleRange{{0x00, 0x40}, {0x42, unicode.MaxRune}}, 0},
 		{"legacy ECMAScript, wide range", []SingleRange{{0x00, 0x2FFFF}}, ECMAScript},
 		{"ECMAScript|Unicode, wide range", []SingleRange{{0x00, 0x2FFFF}}, ECMAScript | Unicode},
+		{"BMP", []SingleRange{{0x00, 0xFFFF}}, 0},
+		{"equivalents before the wide range", []SingleRange{{0x100, 0xFFFF}}, 0},
+		{"equivalents after the wide range", []SingleRange{{0x00, 0x1E90F}}, 0},
+		{"legacy ECMAScript, equivalents before the wide range", []SingleRange{{0x100, 0xFFFF}}, ECMAScript},
+		{"ECMAScript|Unicode, equivalents before the wide range", []SingleRange{{0x100, 0xFFFF}}, ECMAScript | Unicode},
 	}
 
 	for _, s := range scenarios {
