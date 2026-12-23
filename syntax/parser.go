@@ -1158,6 +1158,10 @@ func (p *parser) scanGroupOpen() (*RegexNode, error) {
 
 	p.moveRight(1)
 
+	// a condition like (?=...) doesn't capture, so there's nothing to ignore.
+	// Don't let the flag leak to the next group, countCaptures has counted it.
+	p.ignoreNextParen = false
+
 	for p.charsRight() > 0 {
 		switch ch = p.moveRightGetChar(); ch {
 		case ':':

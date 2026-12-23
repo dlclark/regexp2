@@ -2199,6 +2199,43 @@ func TestAlternationNamedOptions_Success(t *testing.T) {
 	}
 }
 
+func TestAlternationConstructCaptures(t *testing.T) {
+	// The condition doesn't capture, but the groups after it do, no matter
+	// whether the condition is written as (expr) or as a lookaround.
+	tests := []struct {
+		pattern string
+		input   string
+		groups  []string
+	}{
+		{`^(?(\+)\+\d+|0)-(\d+)-(\w+)$`, "+49-123-home", []string{"+49-123-home", "123", "home"}},
+		{`^(?(?=\+)\+\d+|0)-(\d+)-(\w+)$`, "+49-123-home", []string{"+49-123-home", "123", "home"}},
+		{`(?(?!a)x|a)(\w)\1`, "abb", []string{"abb", "b"}},
+		{`(?(?<=a)b|x)(\w)`, "abc", []string{"bc", "c"}},
+		{`(?(?<!a)b|x)(\w)`, "bc", []string{"bc", "c"}},
+		{`(?(?=\d)(\d+)|(\w+))`, "12", []string{"12", "12", ""}},
+		{`(?(?=\d)(\d+)|(\w+))`, "ab", []string{"ab", "", "ab"}},
+		{`(?(?=(a))a)(b)`, "ab", []string{"ab", "a", "b"}},
+		{`(?(?=a)a)(?<name>b)(c)`, "abc", []string{"abc", "c", "b"}},
+	}
+
+	for _, test := range tests {
+		re := MustCompile(test.pattern)
+		m, err := re.FindStringMatch(test.input)
+		if err != nil {
+			t.Fatalf("%s on %q: unexpected error: %v", test.pattern, test.input, err)
+		}
+		var got []string
+		if m != nil {
+			for _, g := range m.Groups() {
+				got = append(got, g.String())
+			}
+		}
+		if !stringSlicesEqual(test.groups, got) {
+			t.Errorf("%s on %q: groups wanted %q got %q", test.pattern, test.input, test.groups, got)
+		}
+	}
+}
+
 func TestAlternationConstruct_Matches(t *testing.T) {
 	re := MustCompile("(?(A)A123|C789)")
 	m, err := re.FindStringMatch("A123 B456 C789")
