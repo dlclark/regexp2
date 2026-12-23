@@ -145,3 +145,39 @@ func TestIgnoreCase_NonECMAScriptModeIsolation(t *testing.T) {
 		}
 	}
 }
+
+func TestInlineOptions_ConditionalBranches(t *testing.T) {
+	for _, tc := range []struct{ pattern, input, want string }{
+		{`(?(cat)(?i)CAT|dog)`, "cat", "cat"},
+		{`(?(cat)cat|(?i)dog)`, "DOG", "DOG"},
+		{`(?(cat)(?i:CAT)|dog)`, "cat", "cat"},
+		{`(?(cat)cat|(?i:dog))`, "DOG", "DOG"},
+		{`(?(?=cat)(?i)CAT|dog)`, "cat", "cat"},
+		{`(?(?!cat)(?i:DOG)|cat)`, "dog", "dog"},
+		{`(?(?<=x)(?i:CAT)|dog)`, "xcat", "cat"},
+		{`(?(?=c)(?s:c.t)|c.g)`, "c\nt", "c\nt"},
+		{`(?(?=cat)(?i-s:C.T)|dog)`, "cat", "cat"},
+		{`(?(?=cat)(?x) c a t |dog)`, "cat", "cat"},
+		{`(?(?=c)(?(?=ca)(?i:CAT)|cog)|dog)`, "cat", "cat"},
+		{`(cat)?(?(1)(?i)dog|pig)`, "catDOG", "catDOG"},
+		// The options end with the conditional.
+		{`(?(cat)(?i)CAT|dog)s`, "catS cats", "cats"},
+	} {
+		re, err := Compile(tc.pattern)
+		if err != nil {
+			t.Errorf("%s: %v", tc.pattern, err)
+			continue
+		}
+		m, err := re.FindStringMatch(tc.input)
+		if err != nil || m == nil || m.String() != tc.want {
+			t.Errorf("%s on %q = %v, %v; want %q", tc.pattern, tc.input, m, err, tc.want)
+		}
+	}
+
+	// A group with options still can't be the condition itself.
+	for _, pattern := range []string{`(?(?i)yes|no)`, `(?(?i:yes)yes|no)`} {
+		if _, err := Compile(pattern); err == nil {
+			t.Errorf("%s compiled; want an error", pattern)
+		}
+	}
+}

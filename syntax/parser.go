@@ -1421,8 +1421,9 @@ func (p *parser) scanGroupOpen() (*RegexNode, error) {
 			p.moveLeft()
 
 			nt = NtGroup
-			// disallow options in the children of a testgroup node
-			if p.group.T != NtExprCond {
+			// disallow options in the condition of a testgroup node, but allow
+			// them in its branches, which come after the condition is added
+			if p.group.T != NtExprCond || len(p.group.Children) > 0 {
 				p.scanOptions()
 			}
 			if p.charsRight() == 0 {
