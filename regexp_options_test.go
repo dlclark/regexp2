@@ -181,3 +181,22 @@ func TestInlineOptions_ConditionalBranches(t *testing.T) {
 		}
 	}
 }
+
+func TestIgnoreCase_ClassSubtraction(t *testing.T) {
+	for _, tc := range []struct{ pattern, input, want string }{
+		{`(?i)[a-z-[b]]+`, "Bac", "ac"},
+		{`(?i)[a-z-[B]]+`, "bac", "ac"},
+		{`(?i)[^a-[b]]+`, "aBc", "c"},
+		{`(?i)[a-z-[^b]]+`, "aBc", "B"},
+		{`(?i)[a-z-[a-c-[b]]]+`, "ABcd", "B"},
+		{`(?i)[\s\S-[b]]+`, "Bac", "ac"},
+		// The leading set has to leave out both cases too.
+		{`(?i)(?(x)y*|[a-z-[b]])a`, "Baya", "ya"},
+		{`[a-z-[b]]+`, "Bac", "ac"},
+	} {
+		m, err := MustCompile(tc.pattern).FindStringMatch(tc.input)
+		if err != nil || m == nil || m.String() != tc.want {
+			t.Errorf("%s on %q = %v, %v; want %q", tc.pattern, tc.input, m, err, tc.want)
+		}
+	}
+}
