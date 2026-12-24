@@ -26,11 +26,6 @@ const (
 	// ungreedy is RE2's "U" flag, which swaps greedy and lazy quantifiers.
 	// It is only set from inside a pattern in RE2 mode.
 	ungreedy RegexOptions = 0x0800
-
-	// keepNestedLoops says that (?:a{2,4})+ isn't the same as a{2,}. Go and ECMAScript try the
-	// lengths in another order, but .NET merges the two loops. Parse sets it in RE2 and ECMAScript
-	// modes, unless the pattern uses something that only this package supports.
-	keepNestedLoops RegexOptions = 0x1000
 )
 
 func optionFromCode(ch rune) RegexOptions {
@@ -158,8 +153,8 @@ type parser struct {
 	optionsStack    []RegexOptions
 	ignoreNextParen bool
 
-	hasNestedLoop bool // a quantifier applies to a quantified character or set
-	hasExtension  bool // the pattern uses something that the target engine doesn't support
+	keepNestedLoops bool // see nestedloop.go
+	hasExtension    bool // the pattern uses something that the target engine doesn't support
 }
 
 type captureAlternative struct {
@@ -191,18 +186,10 @@ func Parse(re string, op ParseOptions) (*RegexTree, error) {
 		return nil, err
 	}
 
-	options := op.RegexOptions
-	if options&(RE2|ECMAScript) != 0 && options&RightToLeft == 0 {
-		options |= keepNestedLoops
-	}
-	p.reset(options)
+	p.reset(op.RegexOptions)
+	p.keepNestedLoops = op.RegexOptions&(RE2|ECMAScript) != 0
+	p.hasExtension = op.RegexOptions&RightToLeft != 0
 	root, err := p.scanRegex()
-
-	if err == nil && options&keepNestedLoops != 0 && p.hasNestedLoop && p.hasExtension {
-		// There's no other engine to agree with, so handle nested loops as in the default mode.
-		p.reset(op.RegexOptions)
-		root, err = p.scanRegex()
-	}
 
 	if err != nil {
 		return nil, err
@@ -643,18 +630,6 @@ func (p *parser) reset(topopts RegexOptions) {
 	p.stack = nil
 }
 
-// noteExtension records whether a group or escape is something that the target engine doesn't have.
-func (p *parser) noteExtension(n *RegexNode) {
-	switch n.T {
-	case NtAtomic, NtBackRefCond, NtExprCond, NtStart, NtEndZ:
-		p.hasExtension = true
-	case NtPosLook, NtNegLook, NtRef:
-		p.hasExtension = p.hasExtension || !p.useOptionE()
-	case NtCapture:
-		p.hasExtension = p.hasExtension || n.N != -1 // balancing group
-	}
-}
-
 func (p *parser) scanRegex() (*RegexNode, error) {
 	var ch rune // nonspecial ch, means at beginning
 	isQuant := false
@@ -745,13 +720,13 @@ func (p *parser) scanRegex() (*RegexNode, error) {
 			if err != nil {
 				return nil, err
 			}
-			p.hasExtension = p.hasExtension || cc.sub != nil
 			if p.useOptionI() && !p.useOptionE() {
 				// Already folded, so the node must not fold it again.
 				p.unit = newRegexNodeSet(NtSet, p.options&^IgnoreCase, cc)
 			} else {
 				p.addUnitSet(cc)
 			}
+			p.checkExtension(p.unit)
 
 		case '(':
 			if p.useRE2() && p.charsRight() >= 3 && p.rightChar(0) == '?' && p.rightChar(1) == 'P' && p.rightChar(2) == '=' {
@@ -782,7 +757,6 @@ func (p *parser) scanRegex() (*RegexNode, error) {
 					nextGroup++
 					path = append(path, captureAlternative{group: nextGroup})
 				}
-				p.noteExtension(grouper)
 				p.pushGroup()
 				p.startGroup(grouper)
 			}
@@ -822,7 +796,6 @@ func (p *parser) scanRegex() (*RegexNode, error) {
 			if err != nil {
 				return nil, err
 			}
-			p.noteExtension(n)
 			if quoted {
 				p.addQuotedUnit(n)
 			} else {
@@ -977,8 +950,31 @@ BreakOuterScan:
 		return nil, err
 	}
 
+	if p.keepNestedLoops && p.hasExtension {
+		p.unit.mergeNestedLoops()
+	}
 	return p.unit.finalOptimize(), nil
 
+}
+
+// checkExtension notes if the target engine of RE2 or ECMAScript mode doesn't support n. It's called
+// for every group, escape, class and possessive quantifier, and any node not listed counts as unsupported.
+// Inline options, comments and other ways to write a character or class don't count.
+func (p *parser) checkExtension(n *RegexNode) {
+	supported := false
+	switch n.T {
+	case NtGroup, NtOne, NtECMABoundary, NtNonECMABoundary, NtASCIIBoundary, NtNonASCIIBoundary:
+		supported = true
+	case NtSet:
+		supported = n.Set.sub == nil
+	case NtCapture:
+		supported = n.N == -1 // not a balancing group
+	case NtBeginning, NtEnd: // \A and \z, not ^ and $
+		supported = !p.useOptionE()
+	case NtPosLook, NtNegLook, NtRef, NtConcatenate: // a reference to a duplicate name is a concatenation
+		supported = p.useOptionE()
+	}
+	p.hasExtension = p.hasExtension || !supported
 }
 
 /*
@@ -2789,14 +2785,14 @@ func (p *parser) addConcatenate3(lazy, possessive bool, min, max int) {
 		p.unit = p.resetQuantifiedCaptures(p.unit)
 	}
 	node := p.unit.makeQuantifier(lazy, min, max)
-	if (node.T == NtLoop || node.T == NtLazyloop) && node.Children[0].isSingleLoop() {
-		p.hasNestedLoop = true
+	if p.keepNestedLoops {
+		node.keepNestedLoop()
 	}
 	if possessive {
-		p.hasExtension = true
 		atomic := newRegexNode(NtAtomic, p.options)
 		atomic.addChild(node)
 		node = atomic
+		p.checkExtension(node)
 	}
 	p.concatenation.addChild(node)
 	p.unit = nil
@@ -2856,6 +2852,7 @@ func (p *parser) addUnitSet(set *CharSet) {
 
 // Sets the current unit to a subtree
 func (p *parser) addUnitNode(node *RegexNode) {
+	p.checkExtension(node)
 	p.unit = node
 }
 
@@ -2963,6 +2960,7 @@ func (p *parser) emptyStack() bool {
 
 // Start a new round for the parser state (in response to an open paren or string start)
 func (p *parser) startGroup(openGroup *RegexNode) {
+	p.checkExtension(openGroup)
 	p.group = openGroup
 	p.alternation = newRegexNode(NtAlternate, p.options)
 	p.concatenation = newRegexNode(NtConcatenate, p.options)

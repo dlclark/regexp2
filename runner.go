@@ -1080,14 +1080,8 @@ func executeDefault(r *Runner) error {
 			case syntax.ResetCapture | syntax.Back:
 				r.uncapture()
 
-			case syntax.Nestedloop:
-				if r.nestedloop() {
-					r.advance(6)
-					continue
-				}
-
-			case syntax.Nestedloop | syntax.Back:
-				if r.nestedloopBack() {
+			case syntax.Nestedloop, syntax.Nestedloop | syntax.Back:
+				if r.runNestedLoop(r.operator&syntax.Back != 0) {
 					r.advance(6)
 					continue
 				}
@@ -1259,6 +1253,12 @@ func (r *Runner) trackPush3(I1, I2, I3 int) {
 	r.runtrack[r.Runtrackpos] = I3
 	r.Runtrackpos--
 	r.runtrack[r.Runtrackpos] = r.codepos
+}
+
+func (r *Runner) trackPush5(I1, I2, I3, I4, I5 int) {
+	r.Runtrackpos -= 6
+	frame := r.runtrack[r.Runtrackpos:]
+	frame[0], frame[1], frame[2], frame[3], frame[4], frame[5] = r.codepos, I5, I4, I3, I2, I1
 }
 
 func (r *Runner) trackPushNeg1(I1 int) {

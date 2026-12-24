@@ -313,15 +313,8 @@ func (c *Code) OpcodeDescription(offset int) string {
 		buf.WriteString(c.Sets[c.Codes[offset+1]].String())
 
 	case Nestedloop:
-		args := c.Codes[offset+1 : offset+7]
-		inner := InstOp(args[0])
-		buf.WriteString(operatorDescription(inner))
-		if inner == Setloop || inner == Setlazy {
-			fmt.Fprintf(buf, ", Set = %s", c.Sets[args[1]].String())
-		} else {
-			fmt.Fprintf(buf, ", Ch = %s", CharDescription(rune(args[1])))
-		}
-		buf.WriteString(", Inner = " + repRange(args[2], args[3]) + ", Outer = " + repRange(args[4], args[5]))
+		fmt.Fprintf(buf, "%s, Ch or Set = %d, Inner = {%d,%d}, Outer = {%d,%d}", operatorDescription(InstOp(c.Codes[offset+1])),
+			c.Codes[offset+2], c.Codes[offset+3], c.Codes[offset+4], c.Codes[offset+5], c.Codes[offset+6])
 
 	case Dispatch:
 		tableIndex := c.Codes[offset+1]
@@ -375,13 +368,6 @@ func (c *Code) OpcodeDescription(offset int) string {
 	buf.WriteString(")")
 
 	return buf.String()
-}
-
-func repRange(min, max int) string {
-	if max == math.MaxInt32 {
-		return fmt.Sprintf("{%d,}", min)
-	}
-	return fmt.Sprintf("{%d,%d}", min, max)
 }
 
 func (c *Code) Dump() string {

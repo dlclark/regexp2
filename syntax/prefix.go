@@ -168,7 +168,7 @@ func (s *regexFcd) calculateFC(nt NodeType, node *RegexNode, CurIndex int) {
 	}
 
 	switch nt {
-	case NtConcatenate | BeforeChild, NtAlternate | BeforeChild, NtBackRefCond | BeforeChild, NtLoop | BeforeChild, NtLazyloop | BeforeChild:
+	case NtConcatenate | BeforeChild, NtAlternate | BeforeChild, NtBackRefCond | BeforeChild, NtLoop | BeforeChild, NtLazyloop | BeforeChild, NtNestedloop | BeforeChild:
 
 	case NtExprCond | BeforeChild:
 		if CurIndex == 0 {
@@ -207,7 +207,7 @@ func (s *regexFcd) calculateFC(nt NodeType, node *RegexNode, CurIndex int) {
 			s.failed = !cumul.addFC(*child, false)
 		}
 
-	case NtLoop | AfterChild, NtLazyloop | AfterChild:
+	case NtLoop | AfterChild, NtLazyloop | AfterChild, NtNestedloop | AfterChild:
 		if node.M == 0 {
 			fc := s.topFC()
 			fc.nullable = true

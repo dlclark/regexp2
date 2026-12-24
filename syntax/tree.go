@@ -138,6 +138,9 @@ const (
 	// regardless of IgnoreCase and Unicode.
 	NtASCIIBoundary    NodeType = 49
 	NtNonASCIIBoundary NodeType = 50
+	// A loop like NtLoop or NtLazyloop over a single character loop, as in (?:a{2,4})+. They can't be
+	// merged, because that would change the order in which backtracking tries the lengths.
+	NtNestedloop NodeType = 51
 )
 
 func newRegexNode(t NodeType, opt RegexOptions) *RegexNode {
@@ -343,18 +346,11 @@ func (n *RegexNode) finalOptimize() *RegexNode {
 				node = node.Children[0]
 				continue
 			} else if node.T == NtConcatenate {
-				if run := node.sameCharRun(0); run.hasNested && run.merged.N == math.MaxInt32 {
-					// The run can end at the same positions as the merged loop.
-					node.Children = slices.Insert(node.Children, run.end, &RegexNode{T: NtUpdateBumpalong, Options: node.Options, Parent: node})
-					break
-				}
 				atomicByAncestry = false
 				node = node.Children[0]
 				continue
-			}
-
-			if node.N == math.MaxInt32 &&
-				((node.T == NtOneloop || node.T == NtOneloopatomic || node.T == NtNotoneloop || node.T == NtNotoneloopatomic || node.T == NtSetloop || node.T == NtSetloopatomic) ||
+			} else if node.N == math.MaxInt32 &&
+				((node.T == NtNestedloop && node.M > 0) || (node.T == NtOneloop || node.T == NtOneloopatomic || node.T == NtNotoneloop || node.T == NtNotoneloopatomic || node.T == NtSetloop || node.T == NtSetloopatomic) ||
 					((node.T == NtOnelazy || node.T == NtNotonelazy || node.T == NtSetlazy) && !atomicByAncestry)) {
 
 				if node.Parent != nil && node.Parent.T == NtConcatenate {
@@ -393,14 +389,10 @@ func (n *RegexNode) findAndMakeLoopsAtomic() {
 		return
 	}
 
-	n.makeNestedLoopsAtomic()
-
 	// This is a concatenation.  Iterate through each pair of nodes in the concatenation seeing whether we can
 	// make the first node (or its right-most child) atomic based on the second node (or its left-most child).
 	for i := 0; i < len(n.Children)-1; i++ {
-		if !n.Children[i].isNestedSingleLoop() { // see makeNestedLoopsAtomic
-			n.Children[i].processNode(n.Children[i+1])
-		}
+		n.Children[i].processNode(n.Children[i+1])
 	}
 }
 
@@ -432,7 +424,7 @@ func (node *RegexNode) processNode(subsequent *RegexNode) {
 	// If the node can be changed to atomic based on what comes after it, do so.
 	switch node.T {
 	case NtOneloop, NtNotoneloop, NtSetloop:
-		if node.canBeMadeAtomic(subsequent, true, false, false) {
+		if node.canBeMadeAtomic(subsequent, true, false) {
 			// The greedy loop doesn't overlap with what comes after it, which means giving anything it matches back will not
 			// help the overall match to succeed, which means it can simply become atomic to match as much as possible. The call
 			// to CanBeMadeAtomic passes iterateNullableSubsequent=true because, in a pattern like a*b*c*, when analyzing a*, we
@@ -442,7 +434,7 @@ func (node *RegexNode) processNode(subsequent *RegexNode) {
 		}
 
 	case NtOnelazy, NtNotonelazy, NtSetlazy:
-		if node.canBeMadeAtomic(subsequent, false, true, false) {
+		if node.canBeMadeAtomic(subsequent, false, true) {
 			// The lazy loop doesn't overlap with what comes after it, which means it needs to match as much as its allowed
 			// to match in order for there to be a possibility that what comes next matches (if it doesn't match as much
 			// as it's allowed and there was still more it could match, then what comes next is guaranteed to not match,
@@ -462,10 +454,13 @@ func (node *RegexNode) processNode(subsequent *RegexNode) {
 			node.makeLoopAtomic()
 		}
 
-	case NtLoop, NtLazyloop:
-		if merged := node.mergeNestedSingleLoop(); merged != nil && merged.isFollowedByOther(subsequent) {
-			// As above, only the longest match can be followed by subsequent.
-			merged.makeGreedyAtomic()
+	case NtNestedloop:
+		// As with a lazy loop, only the longest match can be followed by something that doesn't overlap.
+		if merged := node.asMergedLoop(); merged != nil && merged.canBeMadeAtomic(subsequent, false, true) {
+			if merged.T >= NtOnelazy {
+				merged.T -= NtOnelazy - NtOneloop
+			}
+			merged.makeLoopAtomic()
 			*node = *merged
 		}
 
@@ -1003,11 +998,7 @@ func (n *RegexNode) FindLastExpressionInLoopForAutoAtomic() *RegexNode {
 	if node.T == NtConcatenate {
 		concatCount := len(node.Children)
 		lastConcatChild := node.Children[concatCount-1]
-		last := lastConcatChild
-		if merged := last.mergeNestedSingleLoop(); merged != nil {
-			last = merged
-		}
-		if last.canBeMadeAtomic(node.Children[0], false, false, false) {
+		if lastConcatChild.canBeMadeAtomic(node.Children[0], false, false) {
 			return lastConcatChild
 		}
 	}
@@ -1030,9 +1021,7 @@ func (c *CharSet) containsLineBreak(options RegexOptions) bool {
 // The node following is subsequent, used to determine whether it overlaps.
 // iterateNullableSubsequent is whether to allow examining nodes beyond subsequent.
 // allowLazy is whether lazy loops in addition to greedy loops should be considered for atomicity.
-// onlyLongest is whether what follows has to fail after anything but the longest match. It isn't enough then that
-// nothing can backtrack into the loop, as with the end of the pattern in a+b?.
-func (n *RegexNode) canBeMadeAtomic(subsequent *RegexNode, iterateNullableSubsequent, allowLazy, onlyLongest bool) bool {
+func (n *RegexNode) canBeMadeAtomic(subsequent *RegexNode, iterateNullableSubsequent, allowLazy bool) bool {
 	// In most case, we'll simply check the node against whatever subsequent is.  However, in case
 	// subsequent ends up being a loop with a min bound of 0, we'll also need to evaluate the node
 	// against whatever comes after subsequent.  In that case, we'll walk the tree to find the
@@ -1044,7 +1033,7 @@ func (n *RegexNode) canBeMadeAtomic(subsequent *RegexNode, iterateNullableSubseq
 			if subsequent.T == NtConcatenate || subsequent.T == NtCapture ||
 				subsequent.T == NtAtomic ||
 				(subsequent.T == NtPosLook && subsequent.Options&RightToLeft == 0) ||
-				((subsequent.T == NtLoop || subsequent.T == NtLazyloop) && subsequent.M > 0) {
+				((subsequent.T == NtLoop || subsequent.T == NtLazyloop || subsequent.T == NtNestedloop) && subsequent.M > 0) {
 				subsequent = subsequent.Children[0]
 				continue
 			}
@@ -1079,7 +1068,7 @@ func (n *RegexNode) canBeMadeAtomic(subsequent *RegexNode, iterateNullableSubseq
 		if subsequent.T == NtAlternate || (subsequent.T == NtExprCond && childCount == 3) {
 			// condition, yes, and no branch
 			for i := 0; i < childCount; i++ {
-				if !n.canBeMadeAtomic(subsequent.Children[i], iterateNullableSubsequent, false, onlyLongest) {
+				if !n.canBeMadeAtomic(subsequent.Children[i], iterateNullableSubsequent, false) {
 					return false
 				}
 			}
@@ -1165,9 +1154,6 @@ func (n *RegexNode) canBeMadeAtomic(subsequent *RegexNode, iterateNullableSubseq
 		if !iterateNullableSubsequent {
 			return false
 		}
-		if onlyLongest && (subsequent.T == NtBoundary || subsequent.T == NtECMABoundary || subsequent.T == NtASCIIBoundary) {
-			return true // it fails after anything shorter, whatever comes next
-		}
 
 		// To be conservative, we only walk up through a very limited set of constructs (even though we may have walked
 		// down through more, like loops), looking for the next concatenation that we're not at the end of, at
@@ -1177,7 +1163,7 @@ func (n *RegexNode) canBeMadeAtomic(subsequent *RegexNode, iterateNullableSubseq
 			if parent == nil {
 				// If we hit the root, we're at the end of the expression, at which point nothing could backtrack
 				// in and we can declare success.
-				return !onlyLongest
+				return true
 			}
 
 			switch parent.T {
@@ -1590,7 +1576,6 @@ func (n *RegexNode) reduceConcatenation() *RegexNode {
 	// Coalesce adjacent loops.  This helps to minimize work done by the interpreter, minimize code gen,
 	// and also help to reduce catastrophic backtracking.
 	n.reduceConcatenationWithAdjacentLoops()
-	n.reduceNestedLoopsWithAdjacentLoops()
 
 	// Coalesce adjacent characters/strings.  This is done after the adjacent loop coalescing so that
 	// a One adjacent to both a Multi and a Loop prefers being folded into the Loop rather than into
@@ -1667,97 +1652,6 @@ func canCombineCounts(nodeMin, nodeMax, nextMin, nextMax int) bool {
 	return true
 }
 
-// reduceNestedLoopsWithAdjacentLoops combines a nested loop like (?:a{2,4})+ with an adjacent loop
-// over the same character, if that doesn't change the order in which backtracking tries the lengths.
-func (n *RegexNode) reduceNestedLoopsWithAdjacentLoops() {
-	if !n.hasNestedLoopChild() {
-		return
-	}
-	out := n.Children[:0]
-	for _, node := range n.Children {
-		if count, merged := node.mergeUnlimitedNestedLoops(out); merged != nil {
-			out = out[:len(out)-count]
-			node = merged
-		}
-		for len(out) > 0 {
-			merged := mergeWithNestedLoop(out[len(out)-1], node)
-			if merged == nil {
-				break
-			}
-			out = out[:len(out)-1]
-			node = merged
-		}
-		out = append(out, node)
-	}
-	clear(n.Children[len(out):])
-	n.Children = out
-
-	// A lazy loop without a limit reaches every length after the first one that the loops before it
-	// try, so those never need more than their minimum.
-	var last *RegexNode
-	for i, node := range slices.Backward(n.Children) {
-		loop := node.asSingleLoop()
-		if loop == nil || last != nil && !loop.sameChars(last) {
-			last = nil
-		}
-		if loop == nil || loop.M == loop.N {
-			continue
-		}
-		if last != nil && loop.isLazySingleLoop() {
-			loop.N = loop.M
-			n.Children[i] = loop
-		} else if last = nil; loop.isLazySingleLoop() && loop.N == math.MaxInt32 {
-			last = loop
-		}
-	}
-	n.Children = slices.DeleteFunc(n.Children, func(node *RegexNode) bool {
-		return node.isSingleLoop() && node.N == 0
-	})
-	n.reduceConcatenationWithAdjacentLoops() // a(?:a{2,4}?)+?a*? is now aa{2}a*?
-}
-
-// mergeWithNestedLoop returns one loop for two adjacent ones, or nil if they have to stay separate.
-func mergeWithNestedLoop(a, b *RegexNode) *RegexNode {
-	nested := a.isNestedSingleLoop() || b.isNestedSingleLoop()
-	if nested && !a.isUnlimitedGreedyLoop() && !b.isUnlimitedGreedyLoop() || !a.isSingleLoop() && !b.isSingleLoop() {
-		return nil
-	}
-	// Next to a greedy loop without a limit, like a+, every split tries the longest match first and
-	// then gives up one character at a time, as the merged loop does.
-	merged := a.asSingleLoop()
-	if merged == nil || !merged.append(b.asSingleLoop()) {
-		return nil
-	}
-	return merged
-}
-
-// mergeUnlimitedNestedLoops looks for another nested loop without a limit among the nodes before n,
-// with nothing but loops over the same character in between, as in (?:a{2,4})+a?(?:a{3,6})+. It returns
-// how many of the nodes to replace, and the loop to replace them and n with.
-//
-// Backtracking gives up at most M characters of the first loop at a time. If the second loop can take
-// M-1 more than its minimum in one iteration, that leaves no gaps, so the lengths are tried from the
-// longest to the shortest.
-func (n *RegexNode) mergeUnlimitedNestedLoops(before []*RegexNode) (int, *RegexNode) {
-	if n.T != NtLoop || n.N != math.MaxInt32 {
-		return 0, nil
-	}
-	merged := n.mergeNestedSingleLoop()
-	for count := 1; merged != nil && count <= len(before); count++ {
-		node := before[len(before)-count]
-		if !merged.append(node.asSingleLoop()) {
-			break
-		}
-		if node.T == NtLoop && node.N == math.MaxInt32 {
-			if first, second := node.Children[0], n.Children[0]; first.M-1 <= second.N-second.M {
-				return count, merged
-			}
-			break
-		}
-	}
-	return 0, nil
-}
-
 // Combine adjacent loops.
 // e.g. a*a*a* => a*
 // e.g. a+ab => a{2,}b
@@ -1769,6 +1663,9 @@ func (n *RegexNode) reduceConcatenationWithAdjacentLoops() {
 		nextNode := n.Children[next]
 
 		if currentNode.Options == nextNode.Options {
+			currentNode.mergeNextTo(nextNode)
+			nextNode.mergeNextTo(currentNode)
+
 			// Coalescing a loop with its same type
 			if ((currentNode.IsOneloopFamily() || currentNode.IsNotoneloopFamily()) && nextNode.T == currentNode.T && currentNode.Ch == nextNode.Ch) ||
 				(currentNode.IsSetloopFamily() && currentNode.T == nextNode.T && currentNode.Set.Equals(nextNode.Set)) {
@@ -1977,23 +1874,10 @@ func (n *RegexNode) reduceRep() *RegexNode {
 	u := n
 	t := n.T
 	min := n.M
-	// Whether a merge has to keep the order in which backtracking tries the lengths. .NET doesn't
-	// check that, and neither does the default mode.
-	keepOrder := n.Options&keepNestedLoops != 0
+	max := n.N
 
 	for len(u.Children) > 0 {
 		child := u.Children[0]
-
-		if keepOrder && u.N > 1 && !(child.T == t && !tooLumpyToMultiply(child, u.M) && child.multiplyKeepsOrder(u.M, u.N)) {
-			// (?:(?:a{2,4}){2,3})+ would backtrack exponentially, so merge the inner loops first, even
-			// though that can change the order. If this loop has to stay around the merged one, it
-			// doesn't help.
-			if merged := child.mergeSameChar(); merged != nil && !tooLumpyToMultiply(merged, u.M) {
-				merged.Parent = u
-				u.Children[0] = merged
-				child = merged
-			}
-		}
 
 		// multiply reps of the same type only
 		if child.T != t {
@@ -2015,15 +1899,27 @@ func (n *RegexNode) reduceRep() *RegexNode {
 			}
 		}
 
-		if tooLumpyToMultiply(child, u.M) {
+		// child can be too lumpy to blur, e.g., (a {100,105}) {3} or (a {2,})?
+		// [but things like (a {2,})+ are not too lumpy...]
+		if u.M == 0 && child.M > 1 || maxLessThanTwiceMin(child.N, child.M) {
 			break
 		}
-		if keepOrder && !child.multiplyKeepsOrder(u.M, u.N) && (child.isSingleLoop() || child.mergeSameChar() != nil) {
-			break // the writer makes a Nestedloop of these
-		}
 
-		child.multiplyReps(u.M, u.N)
 		u = child
+		if u.M > 0 {
+			if (math.MaxInt32-1)/u.M < min {
+				u.M = math.MaxInt32
+			} else {
+				u.M *= min
+			}
+		}
+		if u.N > 0 {
+			if (math.MaxInt32-1)/u.N < max {
+				u.N = math.MaxInt32
+			} else {
+				u.N *= max
+			}
+		}
 	}
 
 	if min == math.MaxInt32 {
@@ -2049,251 +1945,6 @@ func (n *RegexNode) reduceRep() *RegexNode {
 
 	return u
 
-}
-
-func (n *RegexNode) multiplyReps(min, max int) {
-	if n.M > 0 {
-		if (math.MaxInt32-1)/n.M < min {
-			n.M = math.MaxInt32
-		} else {
-			n.M *= min
-		}
-	}
-	if n.N > 0 {
-		if (math.MaxInt32-1)/n.N < max {
-			n.N = math.MaxInt32
-		} else {
-			n.N *= max
-		}
-	}
-}
-
-// child can be too lumpy to blur, e.g., (a {100,105}) {3} or (a {2,})?
-// [but things like (a {2,})+ are not too lumpy...]
-func tooLumpyToMultiply(child *RegexNode, min int) bool {
-	return min == 0 && child.M > 1 || maxLessThanTwiceMin(child.N, child.M)
-}
-
-// multiplyKeepsOrder reports whether (n){min,max} still finds the same match first once the
-// repeats are multiplied. If the body isn't a single character or set, or is atomic, it's always
-// true, even though the order can change, because keeping such loops nested can be much slower.
-func (n *RegexNode) multiplyKeepsOrder(min, max int) bool {
-	infinite := n.N == math.MaxInt32
-	switch n.T {
-	case NtOneloop, NtNotoneloop, NtSetloop:
-		// (a {2,6}){1,2} can't take 7: the first iteration takes 6 and leaves too few for another.
-		return n.M <= 1 || infinite || min == max
-	case NtOnelazy, NtNotonelazy, NtSetlazy:
-		// (a {2,}?){1,}? tries 2 and then 4, not 3.
-		return n.M <= 1 || min == max
-	}
-
-	if len(n.Children) == 0 || !n.Children[0].isSingleLoop() {
-		return true
-	}
-	return min <= 1 && (n.T == NtLoop && (n.M <= 1 || infinite) || n.M <= 1 && infinite)
-}
-
-func (n *RegexNode) isSingleLoop() bool {
-	switch n.T {
-	case NtOneloop, NtNotoneloop, NtSetloop, NtOnelazy, NtNotonelazy, NtSetlazy:
-		return true
-	}
-	return false
-}
-
-func (n *RegexNode) isLazySingleLoop() bool {
-	return n.T == NtOnelazy || n.T == NtNotonelazy || n.T == NtSetlazy
-}
-
-// setLazy makes a single character loop lazy or greedy.
-func (n *RegexNode) setLazy(lazy bool) {
-	if lazy && !n.isLazySingleLoop() {
-		n.T += NtOnelazy - NtOneloop
-	} else if !lazy && n.isLazySingleLoop() {
-		n.T -= NtOnelazy - NtOneloop
-	}
-}
-
-// makeGreedyAtomic changes a loop to always take its longest match.
-func (n *RegexNode) makeGreedyAtomic() {
-	n.setLazy(false)
-	n.makeLoopAtomic()
-}
-
-func (n *RegexNode) isUnlimitedGreedyLoop() bool {
-	return n.isSingleLoop() && !n.isLazySingleLoop() && n.N == math.MaxInt32
-}
-
-func (n *RegexNode) hasNestedLoopChild() bool {
-	return slices.ContainsFunc(n.Children, (*RegexNode).isNestedSingleLoop)
-}
-
-// isFollowedByOther reports whether subsequent can only match after the longest match of the loop n.
-func (n *RegexNode) isFollowedByOther(subsequent *RegexNode) bool {
-	lazy := n.isLazySingleLoop()
-	return n.canBeMadeAtomic(subsequent, !lazy, lazy, true)
-}
-
-// isNestedSingleLoop reports whether n is a loop around a single character or set loop that the
-// writer can emit as one Nestedloop instruction. See nestedloop.go for what the limits are for.
-func (n *RegexNode) isNestedSingleLoop() bool {
-	if n == nil || n.T != NtLoop && n.T != NtLazyloop || n.Options&keepNestedLoops == 0 || n.N == 0 {
-		return false
-	}
-	child := n.Children[0]
-	switch child.T {
-	case NtOneloop, NtNotoneloop, NtSetloop:
-		return n.T == NtLoop && child.M > 1 && child.N != math.MaxInt32 && !maxLessThanTwiceMin(child.N, child.M)
-	case NtOnelazy, NtNotonelazy, NtSetlazy:
-		return n.T == NtLazyloop && child.M > 1 && !maxLessThanTwiceMin(child.N, child.M)
-	}
-	return false
-}
-
-// mergeNestedSingleLoop returns the loop that matches the same lengths as a nested one, or nil. It
-// doesn't always try them in the same order.
-func (n *RegexNode) mergeNestedSingleLoop() *RegexNode {
-	if !n.isNestedSingleLoop() || tooLumpyToMultiply(n.Children[0], n.M) {
-		return nil
-	}
-	merged := *n.Children[0]
-	merged.Parent = n.Parent
-	merged.multiplyReps(n.M, n.N)
-	return &merged
-}
-
-// mergeSameChar is like mergeNestedSingleLoop, but also merges a whole concatenation like
-// a(?:a{2,4})+.
-func (n *RegexNode) mergeSameChar() *RegexNode {
-	if n.T == NtConcatenate {
-		if run := n.sameCharRun(0); run.hasNested && run.end == len(n.Children) {
-			return run.merged
-		}
-	}
-	return n.mergeNestedSingleLoop()
-}
-
-// asSingleLoop returns n as a loop over a single character or set, or nil. As with
-// mergeNestedSingleLoop, only the lengths are the same.
-func (n *RegexNode) asSingleLoop() *RegexNode {
-	switch n.T {
-	case NtOneloop, NtNotoneloop, NtSetloop, NtOnelazy, NtNotonelazy, NtSetlazy, NtOne, NtNotone, NtSet:
-	case NtMulti:
-		if slices.ContainsFunc(n.Str, func(ch rune) bool { return ch != n.Str[0] }) {
-			return nil
-		}
-	default:
-		return n.mergeNestedSingleLoop()
-	}
-
-	loop := *n
-	switch n.T {
-	case NtOne, NtNotone, NtSet:
-		loop.makeRep(NtOneloop, 1, 1)
-	case NtMulti:
-		loop.T, loop.Ch, loop.Str = NtOne, n.Str[0], nil
-		loop.makeRep(NtOneloop, len(n.Str), len(n.Str))
-	}
-	return &loop
-}
-
-// sameChars reports whether two loops from asSingleLoop loop over the same character or set.
-func (n *RegexNode) sameChars(other *RegexNode) bool {
-	return n.Options == other.Options && n.Ch == other.Ch && n.IsOneloopFamily() == other.IsOneloopFamily() &&
-		n.IsNotoneloopFamily() == other.IsNotoneloopFamily() && (n.Set == nil || n.Set.Equals(other.Set))
-}
-
-// append adds the lengths of other, which has to come from asSingleLoop, to n. It returns false and
-// leaves n as it was if other loops over something else, or if one is lazy and the other is greedy.
-func (n *RegexNode) append(other *RegexNode) bool {
-	if other == nil || !n.sameChars(other) || !canCombineCounts(n.M, n.N, other.M, other.N) {
-		return false
-	}
-	lazy := n.isLazySingleLoop()
-	if n.M == n.N {
-		lazy = other.isLazySingleLoop()
-	} else if other.M != other.N && other.isLazySingleLoop() != lazy {
-		return false
-	}
-	n.setLazy(lazy)
-	n.M += other.M
-	if n.N == math.MaxInt32 || other.N == math.MaxInt32 {
-		n.N = math.MaxInt32
-	} else {
-		n.N += other.N
-	}
-	return true
-}
-
-// sameCharRun describes adjacent children that loop over the same character or set.
-type sameCharRun struct {
-	end       int        // index after the last one
-	merged    *RegexNode // the loop that matches the same lengths, not always in the same order
-	hasNested bool       // whether one of them is a nested loop
-}
-
-// sameCharRun returns the longest run that starts at child i. All loops in it are greedy, or all are lazy.
-func (n *RegexNode) sameCharRun(i int) sameCharRun {
-	run := sameCharRun{end: i}
-	for ; run.end < len(n.Children); run.end++ {
-		child := n.Children[run.end]
-		loop := child.asSingleLoop()
-		if loop == nil {
-			break
-		}
-		if run.merged == nil {
-			run.merged = loop
-		} else if !run.merged.append(loop) {
-			break
-		}
-		run.hasNested = run.hasNested || child.isNestedSingleLoop()
-	}
-	return run
-}
-
-// makeNestedLoopsAtomic merges nested loops with adjacent loops over the same character if what
-// follows can't start with that character. Only the longest match can be followed by it then, so the
-// order in which backtracking tries the others doesn't matter.
-func (n *RegexNode) makeNestedLoopsAtomic() {
-	if !n.hasNestedLoopChild() {
-		return
-	}
-	out := n.Children[:0:0]
-	for i := 0; i < len(n.Children); {
-		run := n.sameCharRun(i)
-		if !run.hasNested || run.end == len(n.Children) {
-			run.end = max(run.end, i+1)
-			out = append(out, n.Children[i:run.end]...)
-			i = run.end
-			continue
-		}
-		next := n.Children[run.end]
-		if next.T == NtMulti && next.Options == run.merged.Options && run.merged.IsOneloopFamily() && next.Str[0] == run.merged.Ch {
-			// (?:a{2,4})+ab is (?:a{2,4})+a followed by b. The string has another character, or it would
-			// be part of the run.
-			count := slices.IndexFunc(next.Str, func(ch rune) bool { return ch != run.merged.Ch })
-			prefix := *run.merged
-			prefix.M, prefix.N = count, count
-			if run.merged.append(&prefix) {
-				rest := *next
-				rest.Str = next.Str[count:]
-				if len(rest.Str) == 1 {
-					rest.T, rest.Ch, rest.Str = NtOne, rest.Str[0], nil
-				}
-				next = &rest
-			}
-		}
-		if run.merged.isFollowedByOther(next) {
-			run.merged.makeGreedyAtomic()
-			n.Children[run.end] = next
-			out = append(out, run.merged)
-		} else {
-			out = append(out, n.Children[i:run.end]...)
-		}
-		i = run.end
-	}
-	n.Children = out
 }
 
 // Simple optimization. If a concatenation or alternation has only
@@ -2417,7 +2068,7 @@ func (n *RegexNode) ComputeMinLength() int {
 		NtOnelazy, NtOneloop, NtOneloopatomic, NtSetlazy, NtSetloop, NtSetloopatomic:
 		// One character repeated at least M times.
 		return n.M
-	case NtLazyloop, NtLoop:
+	case NtLazyloop, NtLoop, NtNestedloop:
 		// A node graph repeated at least M times.
 		return multiplyMinLength(n.M, n.Children[0].ComputeMinLength())
 	case NtAlternate:
@@ -2491,7 +2142,7 @@ func (n *RegexNode) computeMaxLength() int {
 			return -1
 		}
 		return n.N
-	case NtLazyloop, NtLoop:
+	case NtLazyloop, NtLoop, NtNestedloop:
 		if n.N == math.MaxInt32 {
 			return -1
 		}
@@ -2596,6 +2247,7 @@ var typeStr = []string{
 	"Grapheme",
 	"ResetCapture",
 	"ASCIIBoundary", "NonASCIIBoundary",
+	"Nestedloop",
 }
 
 func (n *RegexNode) Description() string {
@@ -2639,7 +2291,7 @@ func (n *RegexNode) Description() string {
 	}
 
 	switch n.T {
-	case NtOneloop, NtNotoneloop, NtOnelazy, NtNotonelazy, NtSetloop, NtSetlazy, NtLoop, NtLazyloop,
+	case NtOneloop, NtNotoneloop, NtOnelazy, NtNotonelazy, NtSetloop, NtSetlazy, NtLoop, NtLazyloop, NtNestedloop,
 		NtOneloopatomic, NtNotoneloopatomic, NtSetloopatomic:
 
 		buf.WriteString("(Min = ")
@@ -2885,7 +2537,7 @@ func (n *RegexNode) FindStartingLiteralNode(allowZeroWidth bool) *RegexNode {
 			case NtAtomic, NtConcatenate, NtCapture, NtGroup:
 				node = node.Children[0]
 				continue
-			case NtLoop, NtLazyloop:
+			case NtLoop, NtLazyloop, NtNestedloop:
 				node = node.Children[0]
 				continue
 			case NtPosLook:
