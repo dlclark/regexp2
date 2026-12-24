@@ -637,7 +637,11 @@ func TestNestedQuantifierReduction(t *testing.T) {
 		{`a+(?:a{3,6})+`, "aaaaaaaa", "aaaaaaaa", "aaaaaaaa"},
 		{`(?:a{3,6})+a+`, "aaaaaaaa", "aaaaaaaa", "aaaaaaaa"},
 		{`(?:a{2,4})+aab`, "aaaaab", "aaaaab", "aaaaab"},
+		{`(?:a{2,4})+(?:a{2,4})+`, "aaaaaaaaa", "aaaaaaaaa", "aaaaaaaaa"},
+		{`(?:a{5,10})+(?:a{2,4})+`, "aaaaaaaaaaaaaaa", "aaaaaaaaaaaaaaa", "aaaaaaaaaaaaaa"},
 		{`^a+?(?:a{2,4}?)+?(?:ab|b)`, "aaaaaab", "aaaaaab", "aaaaaab"},
+		{`a{1,4}(?:a{2,4})+`, "aaaaaaaaa", "aaaaaaaaa", "aaaaaaaa"},
+		{`a{0,4}(?:a{2,4})+`, "aaaaaaaaa", "aaaaaaaaa", "aaaaaaaa"},
 	}
 	for _, tt := range tests {
 		for _, opt := range []RegexOptions{None, RE2, ECMAScript} {
@@ -655,6 +659,101 @@ func TestNestedQuantifierReduction(t *testing.T) {
 			}
 			if got != want {
 				t.Errorf("%s (options %d) on %q = %q, want %q", tt.pattern, opt, tt.input, got, want)
+			}
+		}
+	}
+}
+
+// Nested quantifiers follow Go in RE2 mode and Node in ECMAScript mode. If those don't support
+// something in the pattern, the match is the same as in the default mode.
+func TestNestedQuantifierExtensions(t *testing.T) {
+	const none, invalid = "no match", "compile error"
+	tests := []struct {
+		pattern, input, dflt, re2, ecma string
+	}{
+		{`(?:a{2,4})+`, "aaaaa", "aaaaa", "aaaa", "aaaa"},
+		{`^(?>(?:a{2,4})+)$`, "aaaaa", "aaaaa", "aaaaa", "aaaaa"},
+		{`^(?:a{2,4})++$`, "aaaaa", "aaaaa", "aaaaa", invalid},
+		{`^(?=((?:a{2,4})+))\1$`, "aaaaa", "aaaaa", "aaaaa", none},
+		// It doesn't matter where in the pattern the extension is.
+		{`(?:a{2,4})+(?!b)`, "aaaaa", "aaaaa", "aaaaa", "aaaa"},
+		{`(?<!b)(?:a{2,4})+`, "aaaaa", "aaaaa", "aaaaa", "aaaa"},
+		{`(?<=^(?:a{2,4})+)b`, "aaaaab", "b", "b", "b"},
+		{`(c?)(?:a{2,4})+\1`, "aaaaa", "aaaaa", "aaaaa", "aaaa"},
+		{`(c)?(?:a{2,4})+(?(1)c|b?)`, "aaaaa", "aaaaa", "aaaaa", "aaaaa"},
+		{`(?:a{2,4})+(?(?=b)b|c?)`, "aaaaa", "aaaaa", "aaaaa", "aaaaa"},
+		{`\G(?:a{2,4})+`, "aaaaa", "aaaaa", "aaaaa", none},         // \G is a G in ECMAScript
+		{`(?:a{2,4})+[b-d-[c]]?`, "aaaaa", "aaaaa", "aaaaa", none}, // ECMAScript has no subtraction
+		{`(?<x>c)?(?<-x>c)?(?:a{2,4})+`, "aaaaa", "aaaaa", "aaaaa", invalid},
+		{`(?<x>(?:a{2,4})+)`, "aaaaa", "aaaaa", "aaaa", "aaaa"},
+	}
+	// Go and Node can't match from right to left.
+	for _, opt := range []RegexOptions{RE2, ECMAScript} {
+		m, err := MustCompile(`(?:a{2,4})+`, opt|RightToLeft).FindStringMatch("aaaaa")
+		if err != nil || m == nil || m.String() != "aaaaa" {
+			t.Errorf("right to left (options %d): got %v, %v", opt, m, err)
+		}
+	}
+	for _, tt := range tests {
+		for _, mode := range []struct {
+			opt  RegexOptions
+			want string
+		}{{None, tt.dflt}, {RE2, tt.re2}, {ECMAScript, tt.ecma}} {
+			got := none
+			if re, err := Compile(tt.pattern, mode.opt); err != nil {
+				got = invalid
+			} else if m, err := re.FindStringMatch(tt.input); err != nil {
+				t.Fatal(err)
+			} else if m != nil {
+				got = m.String()
+			}
+			if got != mode.want {
+				t.Errorf("%s (options %d) on %q = %q, want %q", tt.pattern, mode.opt, tt.input, got, mode.want)
+			}
+		}
+	}
+}
+
+var longPatterns = []struct {
+	name  string
+	build func(n int) string
+}{
+	{"a?", func(n int) string { return strings.Repeat("a?", n) }},
+	{"[ab]", func(n int) string { return strings.Repeat("[ab]", n) }},
+	{"nested loops", func(n int) string { return strings.Repeat("(?:a{2,4})+", n) }},
+	{"separate nested loops", func(n int) string { return strings.Repeat("(?:a{2,4})+b", n) }},
+	{"nested loop and a?", func(n int) string { return "(?:a{2,4})+" + strings.Repeat("a?", n) }},
+	{"nested groups", func(n int) string { return strings.Repeat("(?:", n) + "a{2,4}" + strings.Repeat(")+", n) }},
+	{"alternations", func(n int) string { return strings.Repeat("(?:(?:a{2,4})+|bc)", n) }},
+}
+
+func TestCompileAllocationsAreLinear(t *testing.T) {
+	for _, tt := range longPatterns {
+		for _, opt := range []RegexOptions{None, RE2, ECMAScript} {
+			allocs := func(n int) float64 {
+				return testing.AllocsPerRun(1, func() { MustCompile(tt.build(n), opt) })
+			}
+			if small, large := allocs(128), allocs(1024); large > 10*small {
+				t.Errorf("%s (options %d): %v allocations for 128, %v for 1024", tt.name, opt, small, large)
+			}
+		}
+	}
+}
+
+func BenchmarkCompileLongPattern(b *testing.B) {
+	for _, tt := range longPatterns {
+		for _, opt := range []RegexOptions{None, RE2, ECMAScript} {
+			for _, n := range []int{64, 256, 1024, 4096} {
+				if tt.name == "nested groups" && n > 1024 {
+					continue
+				}
+				pattern := tt.build(n)
+				b.Run(fmt.Sprintf("%s/options=%d/%d", tt.name, opt, n), func(b *testing.B) {
+					b.ReportAllocs()
+					for b.Loop() {
+						MustCompile(pattern, opt)
+					}
+				})
 			}
 		}
 	}
@@ -680,9 +779,14 @@ var nestedQuantifierBenchmarks = []struct {
 	{`^a+(?:a{2,4})+(?:a|aa)$`, "x", false},
 	{`^(?:a{2,4})+a+(?:a|aa)$`, "x", false},
 	{`^a+?(?:a{2,4}?)+?(?:a|aa)$`, "x", false},
-	{`^(?:a{2,4})+aa(?:a{2,4})+(?:a|aa)$`, "x", false},
 	{`^(?:a{2,4}){1,20}(?:a{2,4})+(?:a|aa)$`, "x", false},
+	{`^(?:a{2,4})+(?:a{3,6})+(?:a|aa)$`, "x", false},
+	{`^(?:a{2,4})+aa(?:a{2,4})+(?:a|aa)$`, "x", false},
+	{`a??(?:a{4,10}?)+?a*?(?:a|aa)$`, "x", false},
+	{`^(?:a{3,6})+a{0,20}(?:a{2,4})+(?:a|aa)$`, "x", false},
 	{`^a?(?:a{2,4})+(?:a|aa)$`, "x", false},
+	{`^a{0,20}(?:a{2,4})+(?:a|aa)$`, "x", false},
+	{`(?:a{2,4})+ab`, "x", false},
 	{`a(?:a{2,4})+(?:a|aa)$`, "x", false},
 	{`(?:a{2,4})+aab`, "x", false},
 }
