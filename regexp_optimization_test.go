@@ -585,3 +585,42 @@ func sameStringIndexes(a, b [][]int) bool {
 	}
 	return true
 }
+
+func TestNestedQuantifierReductionKeepsMatch(t *testing.T) {
+	tests := []struct {
+		pattern, input, want string
+	}{
+		// greedy
+		{`(?:a{2,6}){1,2}`, "aaaaaaa", "aaaaaa"},
+		{`(?:a{2,6}){2}`, "aaaaaaa", "aaaaaaa"},
+		{`(?:a{2,}){1,2}`, "aaaaaaa", "aaaaaaa"},
+		{`(?:a{1,3}){1,2}`, "aaaaaaa", "aaaaaa"},
+		{`(?:(?:c|ab|a|bx)+){2}`, "cabx", "cabx"},
+		// lazy
+		{`^(?:.{2,}?){2,}?a`, "bbbbbaa", "bbbbbaa"},
+		{`^(?:.{2,4}?){1,2}?a`, "bbbaa", "bbbaa"},
+		{`^(?:.{1,2}?){1,2}?a`, "bbbaa", "bbba"},
+		{`^(?:(?:(?:.){2,5}?){1,2}?){0,2}?a`, "cabaxaxaa", "cabaxaxa"},
+		// atomic
+		{`(?:(?>a{1,3})){2}`, "aaa", ""},
+		{`(?:(?>a+)){2}`, "aaa", ""},
+		{`^(?:(?>a{1,3})){1,2}ab`, "aaaab", "aaaab"},
+		{`^(?:(?>a+))*ab`, "ab", "ab"},
+		{`^(?:(?>a+))+b`, "aaab", "aaab"},
+	}
+	for _, tt := range tests {
+		for _, opt := range []RegexOptions{None, RE2, ECMAScript} {
+			m, err := MustCompile(tt.pattern, opt).FindStringMatch(tt.input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := ""
+			if m != nil {
+				got = m.String()
+			}
+			if got != tt.want {
+				t.Errorf("%s (options %d) on %q = %q, want %q", tt.pattern, opt, tt.input, got, tt.want)
+			}
+		}
+	}
+}

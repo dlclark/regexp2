@@ -1887,9 +1887,7 @@ func (n *RegexNode) reduceRep() *RegexNode {
 			}
 		}
 
-		// child can be too lumpy to blur, e.g., (a {100,105}) {3} or (a {2,})?
-		// [but things like (a {2,})+ are not too lumpy...]
-		if u.M == 0 && child.M > 1 || maxLessThanTwiceMin(child.N, child.M) {
+		if !canMultiplyReps(child, u.M, u.N) {
 			break
 		}
 
@@ -1933,6 +1931,39 @@ func (n *RegexNode) reduceRep() *RegexNode {
 
 	return u
 
+}
+
+// canMultiplyReps reports whether (X{m,n}){min,max}, where child is X{m,n}, can become X{m*min,n*max}
+// without changing which match is found first.
+func canMultiplyReps(child *RegexNode, min, max int) bool {
+	// child can be too lumpy to blur, e.g., (a {100,105}) {3} or (a {2,})?
+	// [but things like (a {2,})+ are not too lumpy...]
+	if min == 0 && child.M > 1 || maxLessThanTwiceMin(child.N, child.M) {
+		return false
+	}
+
+	infinite := child.N == math.MaxInt32
+	switch child.T {
+	case NtOneloopatomic, NtNotoneloopatomic, NtSetloopatomic:
+		// Each iteration keeps all it can take, but the outer loop can still give back whole iterations.
+		return infinite && min == 1
+	case NtOneloop, NtNotoneloop, NtSetloop:
+		// (a {2,6}){1,2} can't take 7: the first iteration takes 6 and leaves too few for another.
+		return child.M <= 1 || infinite || min == max
+	case NtOnelazy, NtNotonelazy, NtSetlazy:
+		// (a {2,}?){1,}? tries 2 and then 4, not 3.
+		return child.M <= 1 || min == max
+	}
+
+	// Any other body may match in several ways or match nothing, so it also matters
+	// how its iterations are grouped.
+	if min > 1 {
+		return false
+	}
+	if child.T == NtLoop && infinite {
+		return true
+	}
+	return (child.T == NtLoop || infinite) && child.M <= 1 && child.Children[0].ComputeMinLength() > 0
 }
 
 // Simple optimization. If a concatenation or alternation has only
