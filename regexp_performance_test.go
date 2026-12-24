@@ -99,8 +99,8 @@ func BenchmarkCategoryMatch(b *testing.B) {
 // CharSet plus a negate flag, never a materialized wide range — see
 // addUnitNotone / nodeWithCaseConversion in syntax/parser.go), an explicit
 // multi-character bracket range like this one reaches
-// CharSet.addCaseEquivalences with the full wide range during AST reduction
-// (tree.go), so this is the benchmark that demonstrates the real,
+// CharSet.addCaseEquivalences with the full wide range while it is parsed
+// (scanCharSet), so this is the benchmark that demonstrates the real,
 // end-to-end effect of clipping that loop to [minFold, maxFold]
 // (syntax/charclass.go) rather than measuring the helper in isolation.
 func BenchmarkWideUnicodeRangeCaseInsensitiveCompile(b *testing.B) {
@@ -114,6 +114,20 @@ func BenchmarkWideUnicodeRangeCaseInsensitiveCompile(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				if _, err := Compile(tc.pattern); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkNestedSubtractionCaseInsensitiveCompile(b *testing.B) {
+	for _, depth := range []int{8, 16, 32, 64} {
+		pattern := nestedSubtraction(depth)
+		b.Run(fmt.Sprintf("Depth%d", depth), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := Compile(pattern, RE2); err != nil {
 					b.Fatal(err)
 				}
 			}

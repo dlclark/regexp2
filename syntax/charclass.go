@@ -829,13 +829,9 @@ var foldPairs = sync.OnceValue(func() []foldPair {
 })
 
 // Adds to the class any case-equivalence versions of characters already
-// in the class. Used for case-insensitivity.
+// in the class. Used for case-insensitivity. A subtracted class is not changed,
+// the parser folds it on its own.
 func (c *CharSet) addCaseEquivalences(options RegexOptions) {
-	// what is subtracted ignores case as well
-	if c.sub != nil {
-		c.sub.addCaseEquivalences(options)
-	}
-
 	// we already have all case equiv
 	if c.anything {
 		return

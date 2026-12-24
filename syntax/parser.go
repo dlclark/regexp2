@@ -715,14 +715,10 @@ func (p *parser) scanRegex() (*RegexNode, error) {
 			if err != nil {
 				return nil, err
 			}
-			if p.useOptionI() && p.useRE2() && !p.useOptionE() {
+			if p.useOptionI() && !p.useOptionE() {
 				// Already folded, so the node must not fold it again.
 				p.unit = newRegexNodeSet(NtSet, p.options&^IgnoreCase, cc)
 			} else {
-				if p.useOptionI() && !p.useOptionE() {
-					// Not done for what is subtracted, since it maps U+0130 to i.
-					cc.addLowercase()
-				}
 				p.addUnitSet(cc)
 			}
 
@@ -1583,9 +1579,6 @@ func (p *parser) scanBackslash(scanOnly bool) (*RegexNode, error) {
 		}
 		cc := &CharSet{}
 		p.addProperty(cc, prop, (ch != 'p'), p.useOptionI())
-		if p.useOptionI() && !p.useOptionE() {
-			cc.addLowercase()
-		}
 
 		return newRegexNodeSet(NtSet, p.options, cc), nil
 
@@ -2272,14 +2265,16 @@ func (p *parser) scanCharSet(caseInsensitive, scanOnly bool) (*CharSet, error) {
 		return nil, p.getErr(ErrUnterminatedBracket)
 	}
 
-	if folded != nil {
-		// Go folds the class with simple case folding only. addLowercase
-		// also maps U+0130 to i. Folding is skipped if the result will
-		// hold every rune that has a fold anyway.
-		if len(folded.ranges) == 0 || !coversFoldWindow(cc.ranges, folded.ranges) {
-			cc.addCaseEquivalences(RE2 | IgnoreCase)
+	if !scanOnly && caseInsensitive && !p.useOptionE() {
+		// Only simple case folding is used, as in Go. What is subtracted has
+		// already been folded by its own call. Folding is skipped if the
+		// result will hold every rune that has a fold anyway.
+		if folded == nil || len(folded.ranges) == 0 || !coversFoldWindow(cc.ranges, folded.ranges) {
+			cc.addCaseEquivalences(p.options)
 		}
-		cc.addRanges(folded.ranges)
+		if folded != nil {
+			cc.addRanges(folded.ranges)
+		}
 	}
 
 	return cc, nil
