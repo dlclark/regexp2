@@ -756,3 +756,39 @@ func BenchmarkRE2WordBoundaryCompile(b *testing.B) {
 		})
 	}
 }
+
+func TestUnicodeClassNegationAndAny(t *testing.T) {
+	inputs := []string{"", "abc", "日本 x", "123", "αβ γ", "a\nb", "\U0001F600!"}
+	for _, pattern := range []string{
+		`\p{^L}+`, `\P{^L}+`, `\p{^Greek}+`, `[\p{^L}]+`, `[^\p{^L}]+`, `[\P{^Greek}\d]+`, `(?i)\p{^Lu}+`,
+		`\p{Any}+`, `\P{Any}`, `\p{^Any}`, `[\p{Any}]+`, `[^\p{Any}]`, `\p{Any}{2}`,
+	} {
+		std := regexp.MustCompile(pattern)
+		for _, options := range []RegexOptions{None, RE2} {
+			re, err := Compile(pattern, options)
+			if err != nil {
+				t.Errorf("%q options %v: %v", pattern, options, err)
+				continue
+			}
+			for _, input := range inputs {
+				var got string
+				m, err := re.FindStringMatch(input)
+				if m != nil {
+					got = m.String()
+				}
+				if want := std.FindString(input); err != nil || got != want {
+					t.Errorf("%q options %v on %q: got %q, %v; want %q", pattern, options, input, got, err, want)
+				}
+			}
+		}
+	}
+
+	for _, pattern := range []string{`\p{^}`, `\p{^^L}`, `\p{^L`, `\p{L^}`} {
+		if _, err := Compile(pattern, RE2); err == nil {
+			t.Errorf("%q should not compile", pattern)
+		}
+	}
+	if _, err := Compile(`\p{^L}`, ECMAScript|Unicode); err == nil {
+		t.Error("ECMAScript should not accept a negated property name")
+	}
+}

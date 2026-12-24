@@ -95,10 +95,19 @@ var (
 	NotNewLineClass = getCharSetFromOldString([]rune{0x0a, 0x0b}, true)
 )
 
+// anyTable backs \p{Any}, which has no table in the unicode package.
+var anyTable = &unicode.RangeTable{
+	R16: []unicode.Range16{{Lo: 0, Hi: 1<<16 - 1, Stride: 1}},
+	R32: []unicode.Range32{{Lo: 1 << 16, Hi: unicode.MaxRune, Stride: 1}},
+}
+
 // lookupUnicodeCategory searches the source tables without building a merged
 // map at startup. Preserve the old map's overwrite precedence: generated
 // properties override Go properties, category aliases, categories, and scripts.
 func lookupUnicodeCategory(name string) (*unicode.RangeTable, bool) {
+	if name == "Any" {
+		return anyTable, true
+	}
 	if table, ok := unicodeAliasCategories[name]; ok {
 		return table, true
 	}
