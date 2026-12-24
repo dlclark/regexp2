@@ -1757,10 +1757,6 @@ func (p *parser) scanBasicBackslash(scanOnly bool) (*RegexNode, error) {
 		return nil, nil
 	}
 
-	if p.useOptionI() && !p.useOptionE() {
-		ch = unicode.ToLower(ch)
-	}
-
 	return newRegexNodeCh(NtOne, p.options, ch), nil
 }
 
