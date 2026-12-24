@@ -291,6 +291,38 @@ func TestIgnoreCase_ClassMatchesGo(t *testing.T) {
 	}
 }
 
+// TestIgnoreCase_SingleCharacterMatchesGo checks every rune with a simple case
+// folding outside of a class, written as itself and as an escape.
+func TestIgnoreCase_SingleCharacterMatchesGo(t *testing.T) {
+	for _, r := range foldTestRunes() {
+		escaped := fmt.Sprintf(`\x{%X}`, r)
+		inputs := []rune{r - 1, r, r + 1, unicode.ToLower(r), unicode.ToUpper(r), unicode.ToTitle(r)}
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			inputs = append(inputs, f)
+		}
+		goRe := regexp.MustCompile(`(?i)^` + escaped + `$`)
+		for _, options := range []RegexOptions{None, RE2} {
+			for _, char := range []string{escaped, Escape(string(r))} {
+				for _, pattern := range []string{`(?i)^` + char + `$`, `(?i)^` + char + `+$`, `(?i)^(?:1` + char + `|` + char + `)$`} {
+					re := MustCompile(pattern, options)
+					for _, in := range inputs {
+						if in < 0 || in >= 0xD800 && in <= 0xDFFF {
+							continue
+						}
+						got, err := re.MatchString(string(in))
+						if err != nil {
+							t.Fatal(err)
+						}
+						if want := goRe.MatchString(string(in)); got != want {
+							t.Errorf("%s with options %v on %q = %v, want %v", pattern, options, in, got, want)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestIgnoreCase_ClassMinusItself(t *testing.T) {
 	bodies := []string{
 		`\u0130`, `^\u0130`, `Ö-Ø`, `^Ö-Ø`, `a-z`, `^a-z`, `Kß`, `^Kß`, `\w`, `^\w`, `\WK`, `\p{Lu}`, `^\p{Lu}`, `\P{Lu}İ`,
