@@ -143,7 +143,7 @@ katakana := regexp2.MustCompile(`\p{Katakana}+`)
 notEmoji := regexp2.MustCompile(`\P{Emoji}+`)
 ```
 
-As in RE2 and PCRE, `\p{Any}` matches any character, and a leading `^` negates the class: `\p{^L}` is the same as `\P{L}`.
+Outside ECMAScript mode, `\p{Any}` matches any character, and a leading `^` negates the class, as in RE2 and PCRE. For example, `\p{^L}` is equivalent to `\P{L}`. ECMAScript behavior is unchanged: with the `Unicode` option, `\p{Any}` is supported, but `\p{^L}` is invalid.
 
 Outside `ECMAScript|Unicode` mode, `regexp2` also supports Unicode property selection syntax in the form `\p{property=value}`. Property and value aliases are matched loosely: case, hyphens, and underscores are ignored. For example, `\p{GCB=RI}`, `\p{grapheme_cluster_break=regional_indicator}`, and `\p{grapheme-cluster-break=regional-indicator}` all refer to the same class.
 
