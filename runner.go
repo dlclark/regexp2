@@ -1080,6 +1080,18 @@ func executeDefault(r *Runner) error {
 			case syntax.ResetCapture | syntax.Back:
 				r.uncapture()
 
+			case syntax.Nestedloop:
+				if r.nestedloop() {
+					r.advance(6)
+					continue
+				}
+
+			case syntax.Nestedloop | syntax.Back:
+				if r.nestedloopBack() {
+					r.advance(6)
+					continue
+				}
+
 			default:
 				return fmt.Errorf("unknown state in regex runner: %v", r.operator)
 			}

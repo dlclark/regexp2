@@ -381,6 +381,9 @@ func (w *writer) emitFragment(nodetype NodeType, node *RegexNode, curIndex int) 
 		}
 
 	case NtLoop | BeforeChild, NtLazyloop | BeforeChild:
+		if node.isNestedSingleLoop() {
+			break // emitted with the child
+		}
 
 		// Counted loops distinguish required iterations from optional ones
 		// for RepeatMatcher's empty-iteration rejection (ECMAScript 2025
@@ -404,6 +407,9 @@ func (w *writer) emitFragment(nodetype NodeType, node *RegexNode, curIndex int) 
 		w.pushInt(w.curPos())
 
 	case NtLoop | AfterChild, NtLazyloop | AfterChild:
+		if node.isNestedSingleLoop() {
+			break
+		}
 
 		startJumpPos := w.curPos()
 		lazy := InstOp(nodetype - (NtLoop | AfterChild))
@@ -470,6 +476,10 @@ func (w *writer) emitFragment(nodetype NodeType, node *RegexNode, curIndex int) 
 		}
 
 	case NtNotoneloop, NtNotoneloopatomic, NtNotonelazy, NtOneloop, NtOneloopatomic, NtOnelazy:
+		if node.Parent.isNestedSingleLoop() {
+			w.emitNestedloop(bits, node, int(node.Ch))
+			break
+		}
 		if node.M > 0 {
 			if node.T == NtOneloop || node.T == NtOnelazy || node.T == NtOneloopatomic {
 				w.emit2(Onerep|bits, int(node.Ch), node.M)
@@ -486,6 +496,10 @@ func (w *writer) emitFragment(nodetype NodeType, node *RegexNode, curIndex int) 
 		}
 
 	case NtSetloop, NtSetlazy, NtSetloopatomic:
+		if node.Parent.isNestedSingleLoop() {
+			w.emitNestedloop(bits, node, w.setCode(node.Set))
+			break
+		}
 		if node.M > 0 {
 			w.emit2(Setrep|bits, w.setCode(node.Set), node.M)
 		}
@@ -541,6 +555,19 @@ func (w *writer) emitFragment(nodetype NodeType, node *RegexNode, curIndex int) 
 	}
 
 	return nil
+}
+
+func (w *writer) emitNestedloop(bits InstOp, child *RegexNode, chOrSet int) {
+	loop := child.Parent
+	if w.counting {
+		w.count += opcodeSize(Nestedloop)
+		w.trackcount++
+		return
+	}
+	for _, v := range []int{int(Nestedloop | bits), int(child.T), chOrSet, child.M, child.N, loop.M, loop.N} {
+		w.emitted[w.curpos] = v
+		w.curpos++
+	}
 }
 
 func (w *writer) emitCapture(node *RegexNode) bool {

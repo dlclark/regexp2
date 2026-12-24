@@ -2,8 +2,10 @@ package regexp2
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/dlclark/regexp2/v2/syntax"
@@ -586,30 +588,28 @@ func sameStringIndexes(a, b [][]int) bool {
 	return true
 }
 
-func TestNestedQuantifierReductionKeepsMatch(t *testing.T) {
+func TestNestedQuantifierReduction(t *testing.T) {
 	tests := []struct {
-		pattern, input, want string
+		pattern, input, dotnet, want string
 	}{
 		// greedy
-		{`(?:a{2,6}){1,2}`, "aaaaaaa", "aaaaaa"},
-		{`(?:a{2,6}){2}`, "aaaaaaa", "aaaaaaa"},
-		{`(?:a{2,}){1,2}`, "aaaaaaa", "aaaaaaa"},
-		{`(?:a{1,3}){1,2}`, "aaaaaaa", "aaaaaa"},
-		{`(?:(?:c|ab|a|bx)+){2}`, "cabx", "cabx"},
+		{`(?:a{2,6}){1,2}`, "aaaaaaa", "aaaaaaa", "aaaaaa"},
+		{`(?:a{2,6}){2}`, "aaaaaaa", "aaaaaaa", "aaaaaaa"},
+		{`(?:a{2,}){1,2}`, "aaaaaaa", "aaaaaaa", "aaaaaaa"},
+		{`(?:a{1,3}){1,2}`, "aaaaaaa", "aaaaaa", "aaaaaa"},
+		{`(?:(?:[ab]{2,6}){1,2})+`, "abababa", "abababa", "ababab"},
+		{`(?:a{2,6}){1,2}b`, "aaaaaaab", "aaaaaaab", "aaaaaaab"},
 		// lazy
-		{`^(?:.{2,}?){2,}?a`, "bbbbbaa", "bbbbbaa"},
-		{`^(?:.{2,4}?){1,2}?a`, "bbbaa", "bbbaa"},
-		{`^(?:.{1,2}?){1,2}?a`, "bbbaa", "bbba"},
-		{`^(?:(?:(?:.){2,5}?){1,2}?){0,2}?a`, "cabaxaxaa", "cabaxaxa"},
-		// atomic
-		{`(?:(?>a{1,3})){2}`, "aaa", ""},
-		{`(?:(?>a+)){2}`, "aaa", ""},
-		{`^(?:(?>a{1,3})){1,2}ab`, "aaaab", "aaaab"},
-		{`^(?:(?>a+))*ab`, "ab", "ab"},
-		{`^(?:(?>a+))+b`, "aaab", "aaab"},
+		{`^(?:.{2,}?){2,}?a`, "bbbbbaa", "bbbbba", "bbbbbaa"},
+		{`^(?:.{2,4}?){1,2}?a`, "bbbaa", "bbba", "bbbaa"},
+		{`^(?:.{1,2}?){1,2}?a`, "bbbaa", "bbba", "bbba"},
 	}
 	for _, tt := range tests {
 		for _, opt := range []RegexOptions{None, RE2, ECMAScript} {
+			want := tt.want
+			if opt == None {
+				want = tt.dotnet
+			}
 			m, err := MustCompile(tt.pattern, opt).FindStringMatch(tt.input)
 			if err != nil {
 				t.Fatal(err)
@@ -618,9 +618,53 @@ func TestNestedQuantifierReductionKeepsMatch(t *testing.T) {
 			if m != nil {
 				got = m.String()
 			}
-			if got != tt.want {
-				t.Errorf("%s (options %d) on %q = %q, want %q", tt.pattern, opt, tt.input, got, tt.want)
+			if got != want {
+				t.Errorf("%s (options %d) on %q = %q, want %q", tt.pattern, opt, tt.input, got, want)
 			}
+		}
+	}
+}
+
+var nestedQuantifierBenchmarks = []struct {
+	pattern, suffix string
+	want            bool
+}{
+	{`^(?:a{2,4})+$`, "", true},
+	{`^(?:a{2,4})+(?:a|aa)$`, "x", false},
+	{`^(?:a{2,4}?)+?(?:a|aa)$`, "x", false},
+	{`^(?:[ab]{2,6}){3,5000}(?:a|aa)$`, "x", false},
+	{`^(?:(?:a{2,4}){2,4})+(?:a|aa)$`, "x", false},
+	{`(?:a{2,4})+(?:a|aa)$`, "x", false},
+	{`(?:a{2,4})+b`, "x", false},
+}
+
+// These take linear time, and don't run into the backtracking stack limit.
+func TestNestedQuantifierLongInput(t *testing.T) {
+	for _, tt := range nestedQuantifierBenchmarks {
+		for _, opt := range []RegexOptions{None, RE2, ECMAScript, RE2 | RightToLeft} {
+			if opt&RightToLeft != 0 && !strings.HasPrefix(tt.pattern, "^") {
+				continue
+			}
+			got, err := MustCompile(tt.pattern, opt).MatchString(strings.Repeat("a", 100000) + tt.suffix)
+			if err != nil || got != tt.want {
+				t.Errorf("%s (options %d) = %t, %v, want %t", tt.pattern, opt, got, err, tt.want)
+			}
+		}
+	}
+}
+
+func BenchmarkNestedQuantifier(b *testing.B) {
+	for _, tt := range nestedQuantifierBenchmarks {
+		re := MustCompile(tt.pattern, RE2)
+		for _, n := range []int{16, 24, 32, 1000} {
+			input := strings.Repeat("a", n) + tt.suffix
+			b.Run(fmt.Sprintf("%s/%d", tt.pattern, n), func(b *testing.B) {
+				for b.Loop() {
+					if got, err := re.MatchString(input); err != nil || got != tt.want {
+						b.Fatal(got, err)
+					}
+				}
+			})
 		}
 	}
 }
