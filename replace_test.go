@@ -152,6 +152,16 @@ func TestReplace_RightToLeftUnicodeFragments(t *testing.T) {
 	}
 }
 
+func TestReplace_RightToLeftDeleteAdjacentMatches(t *testing.T) {
+	re := MustCompile("a", RightToLeft)
+	for input, want := range map[string]string{"aaaa": "", "aaβaaγaa": "βγ"} {
+		got, err := re.Replace(input, "", -1, -1)
+		if err != nil || got != want {
+			t.Fatalf("Replace(%q) = %q, %v; want %q", input, got, err, want)
+		}
+	}
+}
+
 func TestReplace_BadSyntax(t *testing.T) {
 	re := MustCompile(`a`, None)
 	myStr := "this is a test"
@@ -314,6 +324,7 @@ func BenchmarkReplace(b *testing.B) {
 		{"Swap", `(\w+)=(\w+)`, pairs, "$2=$1", 0},
 		{"SwapUnicode", `(\w+)=(\w+)`, unicodePairs, "$2=$1", 0},
 		{"SwapRTL", `(\w+)=(\w+)`, pairs, "$2=$1", RightToLeft},
+		{"DeleteRTL", "a", strings.Repeat("a", 65536), "", RightToLeft},
 		{"LongGroup", `key(v+);`, longGroups, "<$1>", 0},
 		{"WholeMatch", `\w+=\w+`, pairs, "[$0]", 0},
 		{"LeftPortion", `delta`, pairs[:200], "$`", 0},

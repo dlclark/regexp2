@@ -282,10 +282,13 @@ func replaceRunnerRTL(regex *Regexp, data *syntax.ReplacerData, input string, st
 
 		// Each match contributes its replacement followed by the gap to its right.
 		// Keep one offset per block so we can copy them out in reverse order.
-		starts = append(starts, buf.Len())
+		start := buf.Len()
 		local := m.runeSliceIndex()
 		replacementImpl(data, buf, m, input, &d)
 		writeInputSpan(buf, input, &d, local+m.RuneLength, prevat)
+		if buf.Len() > start {
+			starts = append(starts, start)
+		}
 		prevat = local
 
 		count--
