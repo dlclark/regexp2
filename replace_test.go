@@ -135,6 +135,23 @@ func TestReplacementRightToLeftFragmentsRegression(t *testing.T) {
 	}
 }
 
+func TestReplace_RightToLeftUnicodeFragments(t *testing.T) {
+	re := MustCompile(`(\d)`, RightToLeft)
+	input := "α1β2γ3δ"
+	for _, tt := range []struct {
+		count int
+		want  string
+	}{
+		{-1, "α〈11〉β〈22〉γ〈33〉δ"},
+		{2, "α1β〈22〉γ〈33〉δ"},
+	} {
+		got, err := re.Replace(input, "〈$1$1〉", -1, tt.count)
+		if err != nil || got != tt.want {
+			t.Fatalf("count %d: got %q, %v; want %q", tt.count, got, err, tt.want)
+		}
+	}
+}
+
 func TestReplace_BadSyntax(t *testing.T) {
 	re := MustCompile(`a`, None)
 	myStr := "this is a test"
