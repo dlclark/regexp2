@@ -291,6 +291,26 @@ func TestQuickMatchRetainsBalancingCaptures(t *testing.T) {
 	}
 }
 
+func TestLeadingSetConditionalMatches(t *testing.T) {
+	for _, tc := range []struct{ pattern, input string }{
+		{`(?(x)y*|\S)a`, "0a"},
+		{`(?(x)y*|[^0-9])a`, "ba"},
+		{`(x)?(?(1)y*|\S)a`, "0a"},
+		{`(?(x)y*|[b-d-[c]])a`, "ba"},
+		{`(?=(.))(?(1)\1|y*)a`, "ba"},
+	} {
+		t.Run(tc.pattern, func(t *testing.T) {
+			re := MustCompile(tc.pattern)
+			if m, err := re.FindStringMatch(tc.input); err != nil || m == nil || m.String() != tc.input {
+				t.Errorf("FindStringMatch(%q) = %v, %v; want full match", tc.input, m, err)
+			}
+			if m, err := re.FindRunesMatch([]rune(tc.input)); err != nil || m == nil || m.String() != tc.input {
+				t.Errorf("FindRunesMatch(%q) = %v, %v; want full match", tc.input, m, err)
+			}
+		})
+	}
+}
+
 func TestFixedDistanceStringFindFirstChar(t *testing.T) {
 	re := MustCompile(`..abc`)
 	m, err := re.FindStringMatch("zzxxabc")

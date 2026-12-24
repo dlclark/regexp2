@@ -155,6 +155,11 @@ func TestPrefixCharSets(t *testing.T) {
 		{`(abc)?(?(\1)d|f*)`, 0, ""},
 		{`(abc)?(?(xyz)d*|f)`, 0, ""},
 		{`(abc)?(?(xyz)d|f*)`, 0, ""},
+		// One branch is nullable and the other can't be processed
+		{`(?(x)y*|\S)a`, 0, ""},
+		{`(x)?(?(1)y*|\S)a`, 0, ""},
+		{`(?(x)y*|[b-d-[c]])a`, 0, ""},
+		{`(?=(.))(?(1)\1|y*)a`, 0, ""},
 	}
 
 	for _, s := range scenarios {
