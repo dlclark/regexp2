@@ -1,6 +1,13 @@
 package regexp2
 
-import "testing"
+import (
+	"fmt"
+	"math/rand"
+	"regexp"
+	"strings"
+	"testing"
+	"unicode"
+)
 
 func TestIgnoreCase_BackreferenceFolding(t *testing.T) {
 	re := MustCompile(`^(s)\1$`, IgnoreCase)
@@ -178,6 +185,175 @@ func TestInlineOptions_ConditionalBranches(t *testing.T) {
 	for _, pattern := range []string{`(?(?i)yes|no)`, `(?(?i:yes)yes|no)`} {
 		if _, err := Compile(pattern); err == nil {
 			t.Errorf("%s compiled; want an error", pattern)
+		}
+	}
+}
+
+func TestIgnoreCase_ClassSubtraction(t *testing.T) {
+	for _, tc := range []struct{ pattern, input, want string }{
+		{`(?i)[a-z-[b]]+`, "Bac", "ac"},
+		{`(?i)[a-z-[B]]+`, "bac", "ac"},
+		{`(?i)[^a-[b]]+`, "aBc", "c"},
+		{`(?i)[a-z-[^b]]+`, "aBc", "B"},
+		{`(?i)[a-z-[a-c-[b]]]+`, "ABcd", "B"},
+		{`(?i)[\s\S-[b]]+`, "Bac", "ac"},
+		// Simple folding maps the Kelvin sign to k, but U+0130 to nothing.
+		{`(?i)[a-z-[\u212a]]+`, "jkK\u212a", "j"},
+		{`(?i)[a-z-[\u0130]]+`, "iI", "iI"},
+		{`(?i)[a-z-[\u0100-\u0140]]+`, "iI", "iI"},
+		// The leading set has to leave out both cases too.
+		{`(?i)(?(x)y*|[a-z-[b]])a`, "Baya", "ya"},
+		{`[a-z-[b]]+`, "Bac", "ac"},
+	} {
+		m, err := MustCompile(tc.pattern).FindStringMatch(tc.input)
+		if err != nil || m == nil || m.String() != tc.want {
+			t.Errorf("%s on %q = %v, %v; want %q", tc.pattern, tc.input, m, err, tc.want)
+		}
+	}
+}
+
+// foldTestRunes returns ASCII, every rune with a simple case folding, their
+// neighbors, and U+0130 and U+0131, which have none.
+func foldTestRunes() []rune {
+	runes := []rune{0x0130, 0x0131}
+	folds := func(r rune) bool { return unicode.SimpleFold(r) != r }
+	for r := rune(0); r < 0x1F000; r++ {
+		if r < 0x80 || (r < 0xD800 || r > 0xDFFF) && (folds(r-1) || folds(r) || folds(r+1)) {
+			runes = append(runes, r)
+		}
+	}
+	return runes
+}
+
+// randomFoldClass returns the inside of a character class made of single runes
+// and ranges from the blocks that have letters with case.
+func randomFoldClass(rnd *rand.Rand) string {
+	blocks := []struct{ first, last rune }{
+		{0x20, 0x7F}, {0xA0, 0x24F}, {0x250, 0x2AF}, {0x340, 0x52F}, {0x530, 0x58F}, {0x10A0, 0x10FF},
+		{0x13A0, 0x13FD}, {0x1C80, 0x1CBF}, {0x1D79, 0x1FFF}, {0x2100, 0x218F}, {0x24B0, 0x24EF},
+		{0x2C00, 0x2D2F}, {0xA640, 0xA7FF}, {0xAB50, 0xABBF}, {0xFB00, 0xFB06}, {0xFF20, 0xFF5F},
+		{0x10400, 0x105BF}, {0x10C80, 0x10CFF}, {0x118A0, 0x118DF}, {0x16E40, 0x16E7F}, {0x1E900, 0x1E943},
+	}
+	var b strings.Builder
+	if rnd.Intn(3) == 0 {
+		b.WriteByte('^')
+	}
+	for range 1 + rnd.Intn(4) {
+		block := blocks[rnd.Intn(len(blocks))]
+		first := block.first + rnd.Int31n(block.last-block.first+1)
+		fmt.Fprintf(&b, `\x{%X}`, first)
+		switch rnd.Intn(8) {
+		case 0, 1, 2:
+			fmt.Fprintf(&b, `-\x{%X}`, first+rnd.Int31n(4))
+		case 3, 4:
+			fmt.Fprintf(&b, `-\x{%X}`, first+rnd.Int31n(0x60))
+		case 5:
+			fmt.Fprintf(&b, `-\x{%X}`, first+rnd.Int31n(0x3000))
+		}
+	}
+	return b.String()
+}
+
+func TestIgnoreCase_ClassMatchesGo(t *testing.T) {
+	bodies := []string{
+		`İ`, `^İ`, `ı`, `Ö-Ø`, `^Ö-Ø`, `×`, `÷`, `K`, `k`, `ſ`, `ß`, `ẞ`, `Σ`, `ς`, `Ω`, `Å`, `µ`, `ǅ`, `^ǅ`, `Ǆ-ǆ`,
+		`Ⅰ-Ⅿ`, `Ⓐ-ⓐ`, `Ⴀ-Ⴥ`, `Ꭰ-Ꮿ`, `ﬅ`, `Ā-ſ`, `^Ā-ſ`, `A-Z`, `^A-Z`, `\x{0}-\x{FFFF}`,
+	}
+	rnd := rand.New(rand.NewSource(1))
+	for range 50 {
+		bodies = append(bodies, randomFoldClass(rnd))
+	}
+	runes := foldTestRunes()
+	for i, body := range bodies {
+		inner := bodies[rnd.Intn(len(bodies))]
+		goRe, goInner := regexp.MustCompile(`(?i)^[`+body+`]$`), regexp.MustCompile(`(?i)^[`+inner+`]$`)
+		for _, options := range []RegexOptions{None, RE2} {
+			re := MustCompile(`(?i)^[`+body+`]$`, options)
+			sub := MustCompile(`(?i)^[`+body+`-[`+inner+`]]$`, options)
+			mismatches := 0
+			for _, r := range runes {
+				in := string(r)
+				want := goRe.MatchString(in)
+				if got, err := re.MatchString(in); err != nil || got != want {
+					mismatches++
+					t.Errorf("%d: %s (%v) on %U = %v, %v; want %v", i, re, options, r, got, err, want)
+				}
+				want = want && !goInner.MatchString(in)
+				if got, err := sub.MatchString(in); err != nil || got != want {
+					mismatches++
+					t.Errorf("%d: %s (%v) on %U = %v, %v; want %v", i, sub, options, r, got, err, want)
+				}
+				if mismatches > 5 {
+					break
+				}
+			}
+		}
+	}
+}
+
+func TestIgnoreCase_ClassMinusItself(t *testing.T) {
+	bodies := []string{
+		`\u0130`, `^\u0130`, `Ö-Ø`, `^Ö-Ø`, `a-z`, `^a-z`, `Kß`, `^Kß`, `\w`, `^\w`, `\WK`, `\p{Lu}`, `^\p{Lu}`, `\P{Lu}İ`,
+		`\p{Greek}µ`, `\d\s_`, `\s\S`, `\u0000-\uFFFF`, `^\u0000-\uFFFF`,
+	}
+	rnd := rand.New(rand.NewSource(2))
+	for range 100 {
+		bodies = append(bodies, randomFoldClass(rnd))
+	}
+	runes := foldTestRunes()
+	for i, body := range bodies {
+		for _, options := range []RegexOptions{None, IgnoreCase, RE2, RE2 | IgnoreCase} {
+			re := MustCompile(`^[`+body+`-[`+body+`]]$`, options)
+			for _, r := range runes {
+				if got, err := re.MatchString(string(r)); err != nil || got {
+					t.Errorf("%d: %s (%v) on %U = %v, %v; want no match", i, re, options, r, got, err)
+					break
+				}
+			}
+		}
+	}
+}
+
+func nestedSubtraction(depth int) string {
+	return "(?i)" + strings.Repeat("[a-z-", depth) + "[b]" + strings.Repeat("]", depth)
+}
+
+func TestIgnoreCase_NestedClassSubtraction(t *testing.T) {
+	for _, options := range []RegexOptions{None, RE2} {
+		for depth := 1; depth <= 9; depth++ {
+			re := MustCompile(nestedSubtraction(depth), options)
+			// [a-z-[b]] is every letter but b, and subtracting that leaves b.
+			want := "aAcCkK\u212asS\u017fzZ"
+			if depth%2 == 0 {
+				want = "bB"
+			}
+			got := ""
+			for _, r := range "aAbBcCkK\u212asS\u017fzZ\u0130\u01310 " {
+				if ok, err := re.MatchString(string(r)); err != nil {
+					t.Fatal(err)
+				} else if ok {
+					got += string(r)
+				}
+			}
+			if got != want {
+				t.Errorf("depth %d (%v) matches %q, want %q", depth, options, got, want)
+			}
+		}
+	}
+}
+
+func TestIgnoreCase_NestedClassSubtractionAllocs(t *testing.T) {
+	if raceDetectorEnabled {
+		t.Skip("AllocsPerRun is inflated by the race detector")
+	}
+	// Every class is folded once, so twice the depth is about twice the work.
+	for _, options := range []RegexOptions{None, RE2} {
+		allocs := func(depth int) float64 {
+			pattern := nestedSubtraction(depth)
+			return testing.AllocsPerRun(5, func() { MustCompile(pattern, options) })
+		}
+		if a, b := allocs(32), allocs(64); b > 2.5*a {
+			t.Errorf("options %v: %v allocations for 32 nested classes, %v for 64", options, a, b)
 		}
 	}
 }
