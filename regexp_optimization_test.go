@@ -603,6 +603,21 @@ func TestNestedQuantifierReduction(t *testing.T) {
 		{`^(?:.{2,}?){2,}?a`, "bbbbbaa", "bbbbba", "bbbbbaa"},
 		{`^(?:.{2,4}?){1,2}?a`, "bbbaa", "bbba", "bbbaa"},
 		{`^(?:.{1,2}?){1,2}?a`, "bbbaa", "bbba", "bbba"},
+		// Something optional follows, so the match doesn't have to be the longest.
+		{`(?:a{2,4})+b?`, "aaaaab", "aaaaab", "aaaa"},
+		{`(?:a{2,4})+(?:b|)`, "aaaaab", "aaaaab", "aaaa"},
+		{`(?:a{2,4})+b?c?`, "aaaaab", "aaaaab", "aaaa"},
+		{`(?:a{2,4})+b??`, "aaaaab", "aaaaa", "aaaa"},
+		{`(?:a{2,4})+b?$`, "aaaaab", "aaaaab", "aaaaab"},
+		{`(?:a{2,4})+b?\b`, "aaaaab", "aaaaab", "aaaaab"},
+		{`^(?:a{2,4}?)+?b??`, "aaaaab", "aa", "aa"},
+		// adjacent loops
+		{`(?:a{3,6})+a?`, "aaaaaaaa", "aaaaaaaa", "aaaaaaa"},
+		{`a?(?:a{3,6})+`, "aaaaaaaaa", "aaaaaaaaa", "aaaaaaa"},
+		{`a+(?:a{3,6})+`, "aaaaaaaa", "aaaaaaaa", "aaaaaaaa"},
+		{`(?:a{3,6})+a+`, "aaaaaaaa", "aaaaaaaa", "aaaaaaaa"},
+		{`(?:a{2,4})+aab`, "aaaaab", "aaaaab", "aaaaab"},
+		{`^a+?(?:a{2,4}?)+?(?:ab|b)`, "aaaaaab", "aaaaaab", "aaaaaab"},
 	}
 	for _, tt := range tests {
 		for _, opt := range []RegexOptions{None, RE2, ECMAScript} {
@@ -636,6 +651,20 @@ var nestedQuantifierBenchmarks = []struct {
 	{`^(?:(?:a{2,4}){2,4})+(?:a|aa)$`, "x", false},
 	{`(?:a{2,4})+(?:a|aa)$`, "x", false},
 	{`(?:a{2,4})+b`, "x", false},
+	// deeper nesting
+	{`^(?:(?:a{2,4}){2,3})+$`, "", true},
+	{`^(?:(?:a{2,4}){2,3})+$`, "x", false},
+	{`^(?:(?:(?:a{2,4}){2,3}){2,3})+$`, "x", false},
+	{`^(?:a?(?:a{2,4})+)+$`, "x", false},
+	// adjacent loops
+	{`^a+(?:a{2,4})+(?:a|aa)$`, "x", false},
+	{`^(?:a{2,4})+a+(?:a|aa)$`, "x", false},
+	{`^a+?(?:a{2,4}?)+?(?:a|aa)$`, "x", false},
+	{`^(?:a{2,4})+aa(?:a{2,4})+(?:a|aa)$`, "x", false},
+	{`^(?:a{2,4}){1,20}(?:a{2,4})+(?:a|aa)$`, "x", false},
+	{`^a?(?:a{2,4})+(?:a|aa)$`, "x", false},
+	{`a(?:a{2,4})+(?:a|aa)$`, "x", false},
+	{`(?:a{2,4})+aab`, "x", false},
 }
 
 // These take linear time, and don't run into the backtracking stack limit.
@@ -645,7 +674,7 @@ func TestNestedQuantifierLongInput(t *testing.T) {
 			if opt&RightToLeft != 0 && !strings.HasPrefix(tt.pattern, "^") {
 				continue
 			}
-			got, err := MustCompile(tt.pattern, opt).MatchString(strings.Repeat("a", 100000) + tt.suffix)
+			got, err := MustCompile(tt.pattern, opt).MatchString(strings.Repeat("a", 200000) + tt.suffix)
 			if err != nil || got != tt.want {
 				t.Errorf("%s (options %d) = %t, %v, want %t", tt.pattern, opt, got, err, tt.want)
 			}
