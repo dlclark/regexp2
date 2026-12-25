@@ -2210,7 +2210,7 @@ func (p *parser) scanCharSet(caseInsensitive, scanOnly bool) (*CharSet, error) {
 						cc.addChar(ch)
 					}
 					cc.addChar('-')
-				} else if ch == '[' && !fTranslatedChar && !firstChar && !p.useOptionE() {
+				} else if ch == '[' && !fTranslatedChar && !firstChar && !p.useOptionE() && !p.isRE2NamedClass(0) {
 					// We thought we were in a range, but we're actually starting a subtraction.
 					// In that case, we'll add chPrev to our char class, skip the opening [, and
 					// scan the new character class recursively.
@@ -2238,7 +2238,7 @@ func (p *parser) scanCharSet(caseInsensitive, scanOnly bool) (*CharSet, error) {
 			classPrev = classEscape
 			inRange = true
 			p.moveRight(1)
-		} else if p.charsRight() >= 1 && ch == '-' && !fTranslatedChar && p.rightChar(0) == '[' && !firstChar && !p.useOptionE() {
+		} else if p.charsRight() >= 1 && ch == '-' && !fTranslatedChar && p.rightChar(0) == '[' && !firstChar && !p.useOptionE() && !p.isRE2NamedClass(1) {
 			// we aren't in a range, and now there is a subtraction.  Usually this happens
 			// only when a subtraction follows a range, like [a-z-[b]]
 			if !scanOnly {
@@ -2280,6 +2280,23 @@ func (p *parser) scanCharSet(caseInsensitive, scanOnly bool) (*CharSet, error) {
 	}
 
 	return cc, nil
+}
+
+// isRE2NamedClass reports whether the text i characters to the right is the
+// rest of a named class like [:alpha:] after its opening bracket, in RE2 mode.
+// As in Go, a hyphen before such a class doesn't start a subtraction.
+func (p *parser) isRE2NamedClass(i int) bool {
+	if !p.useRE2() || i >= p.charsRight() || p.rightChar(i) != ':' {
+		return false
+	}
+	i++
+	if i < p.charsRight() && p.rightChar(i) == '^' {
+		i++
+	}
+	for i < p.charsRight() && IsWordChar(p.rightChar(i)) {
+		i++
+	}
+	return i+1 < p.charsRight() && p.rightChar(i) == ':' && p.rightChar(i+1) == ']'
 }
 
 // Scans any number of decimal digits (pegs value at 2^31-1 if too large)

@@ -133,6 +133,54 @@ func TestRE2NamedAscii(t *testing.T) {
 	}
 
 }
+
+func TestRE2NamedAscii_AfterHyphen(t *testing.T) {
+	for _, pattern := range []string{
+		`[\w-[:space:]]`, `[a-c-[:digit:]]`, `[a-c-[:^digit:]]`, `[^\s-[:alpha:]]`,
+		`[[:alpha:]-[:digit:]]`, `(?i)[a-c-[:upper:]]`, `[-[:digit:]]`,
+		// The hyphen makes a range up to the bracket.
+		`[A-[:word:]]`, `[a-[:word:]]`,
+		`[\w-[:nope:]]`,
+	} {
+		want, wantErr := regexp.Compile(pattern)
+		got, err := Compile(pattern, RE2)
+		if (err != nil) != (wantErr != nil) {
+			t.Errorf("%s: got error %v, want %v", pattern, err, wantErr)
+		}
+		if err != nil || wantErr != nil {
+			continue
+		}
+		for c := rune(0); c < 0x80; c++ {
+			for _, s := range []string{string(c), string(c) + "]"} {
+				if m, _ := got.MatchString(s); m != want.MatchString(s) {
+					t.Errorf("%s on %q: got %v", pattern, s, m)
+				}
+			}
+		}
+	}
+
+	// Other classes after a hyphen are still subtracted, and so are named
+	// ones in the default mode.
+	for _, tt := range []struct {
+		pattern string
+		opt     RegexOptions
+		no      string
+	}{
+		{`^[a-z-[aeiou]]$`, RE2, "a"},
+		{`^[\w-[[:digit:]]]$`, RE2, "1"},
+		{`^[\w-[:alpha]]$`, RE2, "a"},
+		{`^[\w-[:alpha:]]`, None, "a"},
+	} {
+		re := MustCompile(tt.pattern, tt.opt)
+		if m, _ := re.MatchString(tt.no); m {
+			t.Errorf("%s matches %q", tt.pattern, tt.no)
+		}
+		if m, _ := re.MatchString("z"); !m {
+			t.Errorf("%s doesn't match %q", tt.pattern, "z")
+		}
+	}
+}
+
 func TestRE2NamedAscii_Concat(t *testing.T) {
 	r := MustCompile(`[[:digit:]a]`, RE2)
 	if m, _ := r.MatchString("b"); m {
