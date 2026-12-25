@@ -1388,6 +1388,49 @@ func TestUnicodeSupplementaryCharInRange(t *testing.T) {
 	}
 }
 
+func TestNamedUnicodeBlocks(t *testing.T) {
+	// The first five are from the .NET documentation and .NET's own tests.
+	for _, tt := range []struct {
+		pattern, input string
+		want           []string
+	}{
+		{`\b(\p{IsGreek}+(\s)?)+\p{Pd}\s(\p{IsBasicLatin}+(\s)?)+`, "Κατα Μαθθαίον - The Gospel of Matthew", []string{"Κατα Μαθθαίον - The Gospel of Matthew"}},
+		{`[\u0000-\uFFFF-[\s\p{P}\p{IsGreek}\x85]]+`, "ab, γδ-é", []string{"ab", "é"}},
+		{`[\p{IsGreek}-[\P{Lu}]]+`, "Αα ΓΔ G", []string{"Α", "ΓΔ"}},
+		{`[\p{IsBasicLatin}-[G-L]]+`, "CAGLIéF", []string{"CA", "F"}},
+		{`[^\p{IsGreek}\p{IsGreekExtended}]+`, "ἀαbc", []string{"bc"}},
+		{`\p{IsCyrillic}+`, "abc привет", []string{"привет"}},
+		{`\P{IsCJKUnifiedIdeographs}+`, "中a文", []string{"a"}},
+		{`\p{IsLatin-1Supplement}+`, "aÿĀ\u0080", []string{"ÿ", "\u0080"}},
+		// Punctuation belongs to the block, but not to the script.
+		{`\p{IsGreek}+`, "\u037E", []string{"\u037E"}},
+	} {
+		t.Run(tt.pattern, func(t *testing.T) {
+			re, err := Compile(tt.pattern)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			m, err := re.FindStringMatch(tt.input)
+			for ; m != nil; m, err = re.FindNextMatch(m) {
+				got = append(got, m.String())
+			}
+			if err != nil || !slices.Equal(got, tt.want) {
+				t.Errorf("got %q, %v; want %q", got, err, tt.want)
+			}
+		})
+	}
+
+	for _, pattern := range []string{`\p{isgreek}`, `\p{IsKlingon}`, `\p{Is}`} {
+		if _, err := Compile(pattern); err == nil {
+			t.Errorf("Compile(%q) succeeded; want an unknown category error", pattern)
+		}
+	}
+	if _, err := Compile(`\p{IsGreek}`, ECMAScript|Unicode); err == nil {
+		t.Error("ECMAScript|Unicode should reject named blocks")
+	}
+}
+
 func TestUnicodeScriptSets(t *testing.T) {
 	re := MustCompile(`\p{Katakana}+`)
 	if m, err := re.MatchString("\u30A0\u30FF"); err != nil {

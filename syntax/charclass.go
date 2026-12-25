@@ -120,8 +120,10 @@ func lookupUnicodeCategory(name string) (*unicode.RangeTable, bool) {
 	if table, ok := unicode.Categories[name]; ok {
 		return table, true
 	}
-	table, ok := unicode.Scripts[name]
-	return table, ok
+	if table, ok := unicode.Scripts[name]; ok {
+		return table, true
+	}
+	return lookupNamedBlock(name)
 }
 
 func getCharSetFromCategoryString(negateSet bool, negateCat bool, cats ...string) func() *CharSet {
