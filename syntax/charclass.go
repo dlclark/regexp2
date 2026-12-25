@@ -120,10 +120,8 @@ func lookupUnicodeCategory(name string) (*unicode.RangeTable, bool) {
 	if table, ok := unicode.Categories[name]; ok {
 		return table, true
 	}
-	if table, ok := unicode.Scripts[name]; ok {
-		return table, true
-	}
-	return lookupNamedBlock(name)
+	table, ok := unicode.Scripts[name]
+	return table, ok
 }
 
 func getCharSetFromCategoryString(negateSet bool, negateCat bool, cats ...string) func() *CharSet {
@@ -728,6 +726,9 @@ func canonicalUnicodeCatName(catName string) (string, bool) {
 	if _, ok := lookupUnicodeCategory(catName); ok {
 		return catName, true
 	}
+	if _, ok := namedBlocks[catName]; ok {
+		return catName, true
+	}
 
 	normalized := normalizeUnicodeCategoryAlias(catName)
 	if canonical, ok := unicodeSupportedPropertyAliases[normalized]; ok {
@@ -768,6 +769,17 @@ func (c *CharSet) addCategory(categoryName string, negate, caseInsensitive bool)
 		// unknown unicode category, script, or property "blah"
 		panic(fmt.Errorf("unknown unicode category, script, or property '%v'", categoryName))
 
+	}
+
+	if block, ok := namedBlocks[categoryName]; ok {
+		// Like .NET, treat a block as a range, so that ignoring case adds the
+		// case equivalents of its characters, or of those outside it for \P.
+		if negate {
+			c.addNegativeRanges([]SingleRange{block})
+		} else {
+			c.addRanges([]SingleRange{block})
+		}
+		return
 	}
 
 	if caseInsensitive && (categoryName == "Ll" || categoryName == "Lu" || categoryName == "Lt") {

@@ -1,11 +1,9 @@
 package syntax
 
-import "unicode"
-
 // namedBlocks holds the first and last character of the Unicode blocks that
 // .NET documents as \p{IsName}. See "Supported named blocks" in
 // https://learn.microsoft.com/dotnet/standard/base-types/character-classes-in-regular-expressions
-var namedBlocks = map[string][2]uint16{
+var namedBlocks = map[string]SingleRange{
 	"IsBasicLatin":                          {0x0000, 0x007F},
 	"IsLatin-1Supplement":                   {0x0080, 0x00FF},
 	"IsLatinExtended-A":                     {0x0100, 0x017F},
@@ -114,14 +112,4 @@ var namedBlocks = map[string][2]uint16{
 	"IsArabicPresentationForms-B":           {0xFE70, 0xFEFF},
 	"IsHalfwidthandFullwidthForms":          {0xFF00, 0xFFEF},
 	"IsSpecials":                            {0xFFF0, 0xFFFF},
-}
-
-func lookupNamedBlock(name string) (*unicode.RangeTable, bool) {
-	block, ok := namedBlocks[name]
-	if !ok {
-		return nil, false
-	}
-	return &unicode.RangeTable{
-		R16: []unicode.Range16{{Lo: block[0], Hi: block[1], Stride: 1}},
-	}, true
 }

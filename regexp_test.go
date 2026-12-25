@@ -1404,6 +1404,14 @@ func TestNamedUnicodeBlocks(t *testing.T) {
 		{`\p{IsLatin-1Supplement}+`, "aÿĀ\u0080", []string{"ÿ", "\u0080"}},
 		// Punctuation belongs to the block, but not to the script.
 		{`\p{IsGreek}+`, "\u037E", []string{"\u037E"}},
+		// Ÿ is outside the block, but its lowercase ÿ is inside. Ignoring case adds
+		// the equivalents before a class is negated, but after \P is.
+		{`(?i)\p{IsLatin-1Supplement}`, "Ÿ", []string{"Ÿ"}},
+		{`(?i)[\p{IsLatin-1Supplement}]`, "Ÿ", []string{"Ÿ"}},
+		{`(?i)\P{IsLatin-1Supplement}`, "ÿé", []string{"ÿ"}},
+		{`(?i)[\P{IsLatin-1Supplement}]`, "ÿé", []string{"ÿ"}},
+		{`(?i)[^\p{IsLatin-1Supplement}]`, "ŸÿĀ", []string{"Ā"}},
+		{`(?i)[^\P{IsLatin-1Supplement}]`, "Ÿÿé", []string{"é"}},
 	} {
 		t.Run(tt.pattern, func(t *testing.T) {
 			re, err := Compile(tt.pattern)
