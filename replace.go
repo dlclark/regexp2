@@ -3,6 +3,7 @@ package regexp2
 import (
 	"bytes"
 	"errors"
+	"strings"
 
 	"github.com/dlclark/regexp2/v2/helpers"
 	"github.com/dlclark/regexp2/v2/syntax"
@@ -273,24 +274,22 @@ func replaceRunnerRTL(regex *Regexp, data *syntax.ReplacerData, input string, st
 	}
 
 	prevat := len(text)
-	var al []string
-
+	starts := make([]int, 0, 16)
 	for m != nil {
 		if m.balancing {
 			compactBalancedMatches(m)
 		}
 
+		// Each match contributes its replacement followed by the gap to its right.
+		// Keep one offset per block so we can copy them out in reverse order.
+		start := buf.Len()
 		local := m.runeSliceIndex()
-		if local+m.RuneLength != prevat {
-			// As in writeInputSpan, only ASCII permits copying original bytes.
-			if d.ascii {
-				al = append(al, input[local+m.RuneLength:prevat])
-			} else {
-				al = append(al, string(text[local+m.RuneLength:prevat]))
-			}
+		replacementImpl(data, buf, m, input, &d)
+		writeInputSpan(buf, input, &d, local+m.RuneLength, prevat)
+		if buf.Len() > start {
+			starts = append(starts, start)
 		}
 		prevat = local
-		replacementImplRTL(data, &al, m, input, &d)
 
 		count--
 		if count == 0 {
@@ -304,12 +303,18 @@ func replaceRunnerRTL(regex *Regexp, data *syntax.ReplacerData, input string, st
 	}
 
 	if prevat > 0 {
+		starts = append(starts, buf.Len())
 		writeInputSpan(buf, input, &d, 0, prevat)
 	}
-	for i := len(al) - 1; i >= 0; i-- {
-		buf.WriteString(al[i])
+
+	var result strings.Builder
+	result.Grow(buf.Len())
+	end := buf.Len()
+	for i := len(starts) - 1; i >= 0; i-- {
+		result.Write(buf.Bytes()[starts[i]:end])
+		end = starts[i]
 	}
-	return buf.String(), nil
+	return result.String(), nil
 }
 
 // Given a Match, emits into the StringBuilder the evaluated
@@ -334,36 +339,4 @@ func replacementImpl(data *syntax.ReplacerData, buf *bytes.Buffer, m *Match, inp
 			}
 		}
 	}
-}
-
-func replacementImplRTL(data *syntax.ReplacerData, al *[]string, m *Match, input string, d *decodedInput) {
-	l := *al
-	buf := &bytes.Buffer{}
-
-	// The caller reverses the complete segment list, so emit each
-	// replacement's fragments in reverse order as well.
-	for i := len(data.Rules) - 1; i >= 0; i-- {
-		r := data.Rules[i]
-		buf.Reset()
-		if r >= 0 { // string lookup
-			l = append(l, data.Strings[r])
-		} else if r < -replaceSpecials { // group lookup
-			m.groupValueAppendToBuf(-replaceSpecials-1-r, buf, input, d)
-			l = append(l, buf.String())
-		} else {
-			switch -replaceSpecials - 1 - r { // special insertion patterns
-			case replaceLeftPortion:
-				writeInputSpan(buf, input, d, 0, m.runeSliceIndex())
-			case replaceRightPortion:
-				writeInputSpan(buf, input, d, m.runeSliceIndex()+m.RuneLength, len(d.runes))
-			case replaceLastGroup:
-				m.groupValueAppendToBuf(m.GroupCount()-1, buf, input, d)
-			case replaceWholeString:
-				writeInputSpan(buf, input, d, 0, len(d.runes))
-			}
-			l = append(l, buf.String())
-		}
-	}
-
-	*al = l
 }
