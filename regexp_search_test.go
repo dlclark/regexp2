@@ -638,11 +638,198 @@ func BenchmarkRequiredLandmarkLongWhitespaceCore(b *testing.B) {
 
 func TestLiteralSearchNegativeRune(t *testing.T) {
 	for _, options := range []RegexOptions{None, RightToLeft} {
-		for _, pattern := range []string{"ab", "éb"} {
+		for _, pattern := range []string{"ab", "éb", "\uffffa", "a\uffff"} {
 			re := MustCompile(pattern, options)
 			if matched, err := re.MatchRunes([]rune{-1, 'b'}); matched || err != nil {
 				t.Fatalf("%q, options %v: MatchRunes = %v, %v; want false, nil", pattern, options, matched, err)
 			}
 		}
+	}
+}
+
+func TestNotOnePrefixHighUnicode(t *testing.T) {
+	tests := []struct {
+		name    string
+		pattern string
+		options RegexOptions
+		input   string
+		want    string
+		noMatch string
+	}{
+		{
+			name:    "LTR alternation with supplementary negated char",
+			pattern: `[^😀]|a`,
+			input:   "😁",
+			want:    "😁",
+			noMatch: "😀",
+		},
+		{
+			name:    "LTR loop before supplementary negated char",
+			pattern: `a*[^😀]+`,
+			input:   "😁",
+			want:    "😁",
+			noMatch: "😀",
+		},
+		{
+			name:    "LTR alternation with U+FFFF negated char",
+			pattern: "[^\uffff]|a",
+			input:   "😀",
+			want:    "😀",
+			noMatch: "\uffff",
+		},
+		{
+			name:    "LTR alternation with MaxRune negated char",
+			pattern: "[^" + string('\U0010ffff') + "]|a",
+			input:   string('\U0010fffe'),
+			want:    string('\U0010fffe'),
+			noMatch: string('\U0010ffff'),
+		},
+		{
+			name:    "RTL supplementary negated char",
+			pattern: `[^😀]`,
+			options: RightToLeft,
+			input:   "😁",
+			want:    "😁",
+			noMatch: "😀",
+		},
+		{
+			name:    "RTL U+FFFF negated char",
+			pattern: "[^\uffff]",
+			options: RightToLeft,
+			input:   "😀",
+			want:    "😀",
+			noMatch: "\uffff",
+		},
+		{
+			name:    "RE2 alternation with supplementary negated char",
+			pattern: `[^😀]|a`,
+			options: RE2,
+			input:   "😁",
+			want:    "😁",
+			noMatch: "😀",
+		},
+		{
+			name:    "ECMAScript alternation with supplementary negated char",
+			pattern: `[^😀]|a`,
+			options: ECMAScript | Unicode,
+			input:   "😁",
+			want:    "😁",
+			noMatch: "😀",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			re := MustCompile(tc.pattern, tc.options)
+
+			matched, err := re.MatchString(tc.input)
+			if err != nil {
+				t.Fatalf("MatchString error: %v", err)
+			}
+			if !matched {
+				t.Fatalf("MatchString(%q) = false, want true", tc.input)
+			}
+
+			m, err := re.FindStringMatch(tc.input)
+			if err != nil {
+				t.Fatalf("FindStringMatch error: %v", err)
+			}
+			if m == nil || m.String() != tc.want {
+				t.Fatalf("FindStringMatch(%q) = %v, want %q", tc.input, m, tc.want)
+			}
+
+			mr, err := re.FindRunesMatch([]rune(tc.input))
+			if err != nil {
+				t.Fatalf("FindRunesMatch error: %v", err)
+			}
+			if mr == nil || mr.String() != tc.want {
+				t.Fatalf("FindRunesMatch(%q) = %v, want %q", tc.input, mr, tc.want)
+			}
+
+			if noMatch, err := re.MatchString(tc.noMatch); err != nil || noMatch {
+				t.Fatalf("MatchString(%q) = %v, %v; want false, nil", tc.noMatch, noMatch, err)
+			}
+		})
+	}
+}
+
+func TestBoyerMoorePrefixFFFF(t *testing.T) {
+	tests := []struct {
+		name    string
+		pattern string
+		options RegexOptions
+		input   string
+		want    string
+	}{
+		{
+			name:    "LTR literal starting with U+FFFF",
+			pattern: "\uffffa",
+			input:   "x\uffffa",
+			want:    "\uffffa",
+		},
+		{
+			name:    "LTR lookahead retry after first U+FFFF match fails",
+			pattern: "\uffffa(?=c)",
+			input:   "\uffffabx\uffffac",
+			want:    "\uffffa",
+		},
+		{
+			name:    "LTR inner mismatch on U+FFFF",
+			pattern: "\uffffxyz",
+			input:   "xx\uffffz\uffffxyz",
+			want:    "\uffffxyz",
+		},
+		{
+			name:    "RTL literal ending with U+FFFF",
+			pattern: "a\uffff",
+			options: RightToLeft,
+			input:   "a\uffffx",
+			want:    "a\uffff",
+		},
+		{
+			name:    "RTL inner mismatch on U+FFFF",
+			pattern: "xyz\uffff",
+			options: RightToLeft,
+			input:   "xyz\uffffx\uffffyz",
+			want:    "xyz\uffff",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			re := MustCompile(tc.pattern, tc.options)
+
+			matched, err := re.MatchString(tc.input)
+			if err != nil {
+				t.Fatalf("MatchString error: %v", err)
+			}
+			if !matched {
+				t.Fatalf("MatchString(%q) = false, want true", tc.input)
+			}
+
+			matchedRunes, err := re.MatchRunes([]rune(tc.input))
+			if err != nil {
+				t.Fatalf("MatchRunes error: %v", err)
+			}
+			if !matchedRunes {
+				t.Fatalf("MatchRunes(%q) = false, want true", tc.input)
+			}
+
+			m, err := re.FindStringMatch(tc.input)
+			if err != nil {
+				t.Fatalf("FindStringMatch error: %v", err)
+			}
+			if m == nil || m.String() != tc.want {
+				t.Fatalf("FindStringMatch(%q) = %v, want %q", tc.input, m, tc.want)
+			}
+
+			mr, err := re.FindRunesMatch([]rune(tc.input))
+			if err != nil {
+				t.Fatalf("FindRunesMatch error: %v", err)
+			}
+			if mr == nil || mr.String() != tc.want {
+				t.Fatalf("FindRunesMatch(%q) = %v, want %q", tc.input, mr, tc.want)
+			}
+		})
 	}
 }
