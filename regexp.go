@@ -307,7 +307,7 @@ func (re *Regexp) findDecodedStringMatch(s string, candidate, startAt int) (*Mat
 // FindRunesMatchStartingAt searches the input rune slice for a Regexp match starting at the startAt index
 func (re *Regexp) FindRunesMatchStartingAt(r []rune, startAt int) (*Match, error) {
 	if startAt > len(r) {
-		return nil, errStringStartAtTooLarge
+		return nil, errors.New("regexp2: startAt must not exceed the input length")
 	}
 	return re.run(scanFullMatch, startAt, r)
 }
