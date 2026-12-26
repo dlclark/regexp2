@@ -375,6 +375,35 @@ func TestRE2EndZ_Singleline(t *testing.T) {
 	}
 }*/
 
+func TestRE2UnclosedNamedClassMatchesGo(t *testing.T) {
+	const chars = "[:^adigtx5-"
+	for _, pattern := range []string{
+		`[[:]`, `[^[:]`, `[a[:]`, `[[:a]`, `[[:^]`, `[[:^x]`, `[[:a-x]`, `[[:digit]`, `[^[:digit]`, `[[:^digit]`,
+		`[[:digit:][:]`, `[[:digit:][:x]`, `(?i)[[:^word]`,
+	} {
+		re, err := Compile(pattern, RE2)
+		if err != nil {
+			t.Errorf("%s: %v", pattern, err)
+			continue
+		}
+		goRe := regexp.MustCompile(pattern)
+		for _, r := range chars {
+			got, err := re.MatchString(string(r))
+			if want := goRe.MatchString(string(r)); err != nil || got != want {
+				t.Errorf("%s on %q: got %v, %v; want %v", pattern, r, got, err, want)
+			}
+		}
+	}
+	for _, pattern := range []string{`[[:foo:]]`, `[[:foo-bar:]]`, `[[:]a[:]]`, `[[:a]b[[:digit:]]`} {
+		if _, err := regexp.Compile(pattern); err == nil {
+			t.Fatalf("%s compiles in Go", pattern)
+		}
+		if _, err := Compile(pattern, RE2); err == nil {
+			t.Errorf("%s should not compile", pattern)
+		}
+	}
+}
+
 // In RE2 mode with IgnoreCase the word classes must agree with Go's regexp: Go folds the positive class and then complements it, so \W and
 // [:^word:] exclude i, I, k, K, s, S, U+017F and U+212A but include U+0130 and
 // U+0131.

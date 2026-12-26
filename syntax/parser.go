@@ -2165,7 +2165,9 @@ func (p *parser) scanCharSet(caseInsensitive, scanOnly bool) (*CharSet, error) {
 				}
 
 				nm := p.scanWord() // snag the name
-				if !scanOnly && p.useRE2() {
+				// without the closing :] the [ is an ordinary member, as in [^[:]
+				named := p.charsRight() >= 2 && p.rightChar(0) == ':' && p.rightChar(1) == ']'
+				if named && !scanOnly && p.useRE2() {
 					// look up the name since these are valid for RE2
 					// add the group based on the name
 					if folded != nil && nm == "word" {
@@ -2182,11 +2184,18 @@ func (p *parser) scanCharSet(caseInsensitive, scanOnly bool) (*CharSet, error) {
 						return nil, p.getErr(ErrInvalidCharRange)
 					}
 				}
-				if p.charsRight() < 2 || p.moveRightGetChar() != ':' || p.moveRightGetChar() != ']' {
+				if !named {
+					if !scanOnly && p.useRE2() && strings.Contains(string(p.pattern[p.textpos():]), ":]") {
+						// closed later on, so this is a name that does not exist
+						return nil, p.getErr(ErrInvalidCharRange)
+					}
 					p.textto(savePos)
-				} else if p.useRE2() {
-					// move on
-					continue
+				} else {
+					p.moveRight(2)
+					if p.useRE2() {
+						// move on
+						continue
+					}
 				}
 			}
 		}
