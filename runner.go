@@ -870,12 +870,13 @@ func executeDefault(r *Runner) error {
 			i := c
 
 			if r.rightToLeft {
-				for ; i > 0; i-- {
-					if r.forwardcharnext() != ch {
-						r.backwardnext()
+				text := r.Runtext[r.Runtextpos-c : r.Runtextpos]
+				for i = len(text); i > 0; i-- {
+					if text[i-1] != ch {
 						break
 					}
 				}
+				r.Runtextpos -= c - i
 			} else {
 				for _, next := range r.Runtext[r.Runtextpos : r.Runtextpos+c] {
 					if next != ch {
@@ -905,12 +906,13 @@ func executeDefault(r *Runner) error {
 			i := c
 
 			if r.rightToLeft {
-				for ; i > 0; i-- {
-					if r.forwardcharnext() == ch {
-						r.backwardnext()
+				text := r.Runtext[r.Runtextpos-c : r.Runtextpos]
+				for i = len(text); i > 0; i-- {
+					if text[i-1] == ch {
 						break
 					}
 				}
+				r.Runtextpos -= c - i
 			} else {
 				for _, next := range r.Runtext[r.Runtextpos : r.Runtextpos+c] {
 					if next == ch {
@@ -940,12 +942,13 @@ func executeDefault(r *Runner) error {
 			i := c
 
 			if r.rightToLeft {
-				for ; i > 0; i-- {
-					if !set.Contains(r.forwardcharnext()) {
-						r.backwardnext()
+				text := r.Runtext[r.Runtextpos-c : r.Runtextpos]
+				for i = len(text); i > 0; i-- {
+					if !set.Contains(text[i-1]) {
 						break
 					}
 				}
+				r.Runtextpos -= c - i
 			} else {
 				for _, next := range r.Runtext[r.Runtextpos : r.Runtextpos+c] {
 					if !set.Contains(next) {
@@ -1540,14 +1543,6 @@ func (r *Runner) refmatch(index, length int) bool {
 	}
 	r.Runtextpos = pos
 	return true
-}
-
-func (r *Runner) backwardnext() {
-	if r.rightToLeft {
-		r.Runtextpos++
-	} else {
-		r.Runtextpos--
-	}
 }
 
 func (r *Runner) charAt(j int) rune {
