@@ -145,7 +145,7 @@ func (w *writer) codeFromTree(tree *RegexTree) (*Code, error) {
 		w.emit1(Lazybranch, 0)
 
 		for {
-			if len(curNode.Children) == 0 {
+			if len(curNode.Children) == 0 || curNode.T == NtNestedloop {
 				if err := w.emitFragment(curNode.T, curNode, 0); err != nil {
 					return nil, err
 				}
@@ -497,6 +497,14 @@ func (w *writer) emitFragment(nodetype NodeType, node *RegexNode, curIndex int) 
 			}
 		}
 
+	case NtNestedloop:
+		child := node.Children[0]
+		chOrSet := int(child.Ch)
+		if child.Set != nil {
+			chOrSet = w.setCode(child.Set)
+		}
+		w.emitNestedloop(bits, int(child.T), chOrSet, child.M, child.N, node.M, node.N)
+
 	case NtMulti:
 		str := node.Str
 		if w.preconsumed[node] {
@@ -541,6 +549,16 @@ func (w *writer) emitFragment(nodetype NodeType, node *RegexNode, curIndex int) 
 	}
 
 	return nil
+}
+
+func (w *writer) emitNestedloop(bits InstOp, operands ...int) {
+	if w.counting {
+		w.count += opcodeSize(Nestedloop)
+		w.trackcount += 2 // the runner reserves room for frames of 4, and this needs 6
+		return
+	}
+	w.emitted[w.curpos] = int(Nestedloop | bits)
+	w.curpos += 1 + copy(w.emitted[w.curpos+1:], operands)
 }
 
 func (w *writer) emitCapture(node *RegexNode) bool {

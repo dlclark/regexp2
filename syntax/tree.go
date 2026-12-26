@@ -138,6 +138,9 @@ const (
 	// regardless of IgnoreCase and Unicode.
 	NtASCIIBoundary    NodeType = 49
 	NtNonASCIIBoundary NodeType = 50
+	// A loop like NtLoop or NtLazyloop over a single character loop, as in (?:a{2,4})+. They can't be
+	// merged, because that would change the order in which backtracking tries the lengths.
+	NtNestedloop NodeType = 51
 )
 
 func newRegexNode(t NodeType, opt RegexOptions) *RegexNode {
@@ -347,7 +350,7 @@ func (n *RegexNode) finalOptimize() *RegexNode {
 				node = node.Children[0]
 				continue
 			} else if node.N == math.MaxInt32 &&
-				((node.T == NtOneloop || node.T == NtOneloopatomic || node.T == NtNotoneloop || node.T == NtNotoneloopatomic || node.T == NtSetloop || node.T == NtSetloopatomic) ||
+				((node.T == NtNestedloop && node.M > 0) || (node.T == NtOneloop || node.T == NtOneloopatomic || node.T == NtNotoneloop || node.T == NtNotoneloopatomic || node.T == NtSetloop || node.T == NtSetloopatomic) ||
 					((node.T == NtOnelazy || node.T == NtNotonelazy || node.T == NtSetlazy) && !atomicByAncestry)) {
 
 				if node.Parent != nil && node.Parent.T == NtConcatenate {
@@ -449,6 +452,16 @@ func (node *RegexNode) processNode(subsequent *RegexNode) {
 			// given the circumstances.
 			node.T -= NtOnelazy - NtOneloop // lazy to greedy
 			node.makeLoopAtomic()
+		}
+
+	case NtNestedloop:
+		// As with a lazy loop, only the longest match can be followed by something that doesn't overlap.
+		if merged := node.asMergedLoop(); merged != nil && merged.canBeMadeAtomic(subsequent, false, true) {
+			if merged.T >= NtOnelazy {
+				merged.T -= NtOnelazy - NtOneloop
+			}
+			merged.makeLoopAtomic()
+			*node = *merged
 		}
 
 	case NtAlternate, NtBackRefCond, NtExprCond:
@@ -1020,7 +1033,7 @@ func (n *RegexNode) canBeMadeAtomic(subsequent *RegexNode, iterateNullableSubseq
 			if subsequent.T == NtConcatenate || subsequent.T == NtCapture ||
 				subsequent.T == NtAtomic ||
 				(subsequent.T == NtPosLook && subsequent.Options&RightToLeft == 0) ||
-				((subsequent.T == NtLoop || subsequent.T == NtLazyloop) && subsequent.M > 0) {
+				((subsequent.T == NtLoop || subsequent.T == NtLazyloop || subsequent.T == NtNestedloop) && subsequent.M > 0) {
 				subsequent = subsequent.Children[0]
 				continue
 			}
@@ -1650,6 +1663,9 @@ func (n *RegexNode) reduceConcatenationWithAdjacentLoops() {
 		nextNode := n.Children[next]
 
 		if currentNode.Options == nextNode.Options {
+			currentNode.mergeNextTo(nextNode)
+			nextNode.mergeNextTo(currentNode)
+
 			// Coalescing a loop with its same type
 			if ((currentNode.IsOneloopFamily() || currentNode.IsNotoneloopFamily()) && nextNode.T == currentNode.T && currentNode.Ch == nextNode.Ch) ||
 				(currentNode.IsSetloopFamily() && currentNode.T == nextNode.T && currentNode.Set.Equals(nextNode.Set)) {
@@ -2052,7 +2068,7 @@ func (n *RegexNode) ComputeMinLength() int {
 		NtOnelazy, NtOneloop, NtOneloopatomic, NtSetlazy, NtSetloop, NtSetloopatomic:
 		// One character repeated at least M times.
 		return n.M
-	case NtLazyloop, NtLoop:
+	case NtLazyloop, NtLoop, NtNestedloop:
 		// A node graph repeated at least M times.
 		return multiplyMinLength(n.M, n.Children[0].ComputeMinLength())
 	case NtAlternate:
@@ -2126,7 +2142,7 @@ func (n *RegexNode) computeMaxLength() int {
 			return -1
 		}
 		return n.N
-	case NtLazyloop, NtLoop:
+	case NtLazyloop, NtLoop, NtNestedloop:
 		if n.N == math.MaxInt32 {
 			return -1
 		}
@@ -2231,6 +2247,7 @@ var typeStr = []string{
 	"Grapheme",
 	"ResetCapture",
 	"ASCIIBoundary", "NonASCIIBoundary",
+	"Nestedloop",
 }
 
 func (n *RegexNode) Description() string {
@@ -2274,7 +2291,7 @@ func (n *RegexNode) Description() string {
 	}
 
 	switch n.T {
-	case NtOneloop, NtNotoneloop, NtOnelazy, NtNotonelazy, NtSetloop, NtSetlazy, NtLoop, NtLazyloop,
+	case NtOneloop, NtNotoneloop, NtOnelazy, NtNotonelazy, NtSetloop, NtSetlazy, NtLoop, NtLazyloop, NtNestedloop,
 		NtOneloopatomic, NtNotoneloopatomic, NtSetloopatomic:
 
 		buf.WriteString("(Min = ")
@@ -2520,7 +2537,7 @@ func (n *RegexNode) FindStartingLiteralNode(allowZeroWidth bool) *RegexNode {
 			case NtAtomic, NtConcatenate, NtCapture, NtGroup:
 				node = node.Children[0]
 				continue
-			case NtLoop, NtLazyloop:
+			case NtLoop, NtLazyloop, NtNestedloop:
 				node = node.Children[0]
 				continue
 			case NtPosLook:

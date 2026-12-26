@@ -142,7 +142,7 @@ func tryFindFirstCharClass(node *RegexNode, ccIn **CharSet) int {
 	// Loops.  Like groups, these are mostly pass-through: if the child fails, then the whole operation needs
 	// to fail, and if the child is nullable, then the loop is as well.  However, if the child succeeds but
 	// the loop has a lower bound of 0, then the loop is still nullable.
-	case NtLoop, NtLazyloop:
+	case NtLoop, NtLazyloop, NtNestedloop:
 		val := tryFindFirstCharClass(node.Children[0], ccIn)
 		if val <= 0 || node.M != 0 {
 			return val
@@ -333,7 +333,7 @@ func tryFindPrefix(node *RegexNode, vsb *bytes.Buffer) bool {
 		return count == node.N && !rtl
 
 	// Loop of a node
-	case NtLoop, NtLazyloop:
+	case NtLoop, NtLazyloop, NtNestedloop:
 		if node.M <= 0 {
 			return false
 		}
@@ -622,7 +622,7 @@ func findPrefixesCore(node *RegexNode, res *[]*bytes.Buffer, ignoreCase bool) bo
 			return true
 
 		// We can append any guaranteed iterations as if they were a concatenation.
-		case NtLoop, NtLazyloop:
+		case NtLoop, NtLazyloop, NtNestedloop:
 			if node.M > 0 {
 				// MaxPrefixLength here is somewhat arbitrary, as a single loop iteration could yield multiple chars
 				limit := maxPrefixLength
@@ -868,7 +868,7 @@ func tryFindRawFixedSets(node *RegexNode, res *[]FixedDistanceSet, distance *int
 	case NtAtomic, NtGroup, NtCapture:
 		return tryFindRawFixedSets(node.Children[0], res, distance, thorough)
 
-	case NtLazyloop, NtLoop:
+	case NtLazyloop, NtLoop, NtNestedloop:
 		if node.M > 0 {
 			// This effectively only iterates the loop once.  If deemed valuable,
 			// it could be updated in the future to duplicate the found results
