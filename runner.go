@@ -869,11 +869,21 @@ func executeDefault(r *Runner) error {
 			ch := rune(r.operand(0))
 			i := c
 
-			for ; i > 0; i-- {
-				if r.forwardcharnext() != ch {
-					r.backwardnext()
-					break
+			if r.rightToLeft {
+				for ; i > 0; i-- {
+					if r.forwardcharnext() != ch {
+						r.backwardnext()
+						break
+					}
 				}
+			} else {
+				for _, next := range r.Runtext[r.Runtextpos : r.Runtextpos+c] {
+					if next != ch {
+						break
+					}
+					i--
+				}
+				r.Runtextpos += c - i
 			}
 
 			if c > i && r.operator == syntax.Oneloop {
@@ -894,11 +904,21 @@ func executeDefault(r *Runner) error {
 			ch := rune(r.operand(0))
 			i := c
 
-			for ; i > 0; i-- {
-				if r.forwardcharnext() == ch {
-					r.backwardnext()
-					break
+			if r.rightToLeft {
+				for ; i > 0; i-- {
+					if r.forwardcharnext() == ch {
+						r.backwardnext()
+						break
+					}
 				}
+			} else {
+				for _, next := range r.Runtext[r.Runtextpos : r.Runtextpos+c] {
+					if next == ch {
+						break
+					}
+					i--
+				}
+				r.Runtextpos += c - i
 			}
 
 			if c > i && r.operator == syntax.Notoneloop {
@@ -919,11 +939,21 @@ func executeDefault(r *Runner) error {
 			set := r.code.Sets[r.operand(0)]
 			i := c
 
-			for ; i > 0; i-- {
-				if !set.Contains(r.forwardcharnext()) {
-					r.backwardnext()
-					break
+			if r.rightToLeft {
+				for ; i > 0; i-- {
+					if !set.Contains(r.forwardcharnext()) {
+						r.backwardnext()
+						break
+					}
 				}
+			} else {
+				for _, next := range r.Runtext[r.Runtextpos : r.Runtextpos+c] {
+					if !set.Contains(next) {
+						break
+					}
+					i--
+				}
+				r.Runtextpos += c - i
 			}
 
 			if c > i && r.operator == syntax.Setloop {

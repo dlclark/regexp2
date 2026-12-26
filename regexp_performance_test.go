@@ -818,3 +818,24 @@ func BenchmarkLiteralMatch(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkLoops(b *testing.B) {
+	for _, bm := range []struct{ name, pattern, input string }{
+		{"one", `a*b`, strings.Repeat("a", 64) + "b"},
+		{"notone", `"[^"]*"`, `"` + strings.Repeat("a", 64) + `"`},
+		{"set", `[a-z_][a-z0-9_]*\(`, strings.Repeat("a", 64) + "("},
+		{"set short", `[a-z_][a-z0-9_]*\(`, "len("},
+		{"one short", `a*b`, "ab"},
+		{"set backtrack", `\w+\d;`, strings.Repeat("a1", 32) + ";"},
+	} {
+		b.Run(bm.name, func(b *testing.B) {
+			re := MustCompile(bm.pattern)
+			input := []rune(bm.input)
+			for b.Loop() {
+				if m, err := re.MatchRunes(input); err != nil || !m {
+					b.Fatalf("got %v, %v", m, err)
+				}
+			}
+		})
+	}
+}
