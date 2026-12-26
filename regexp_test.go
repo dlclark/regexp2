@@ -347,6 +347,27 @@ func TestCapture_ByteOffsetsStartingAt(t *testing.T) {
 	}
 }
 
+func TestFindRunesMatchStartingAtPastEnd(t *testing.T) {
+	input := []rune("abc")
+	for _, tc := range []struct {
+		pattern string
+		opt     RegexOptions
+	}{
+		{`x*`, None},
+		{`abc`, None},
+		{`x*`, RightToLeft},
+		{`abc`, RightToLeft},
+	} {
+		re := MustCompile(tc.pattern, tc.opt)
+		for _, start := range []int{len(input) + 1, len(input) + 7} {
+			m, err := re.FindRunesMatchStartingAt(input, start)
+			if err == nil || m != nil {
+				t.Fatalf("%q opt %v start %d: matched = %v, err = %v; want error", tc.pattern, tc.opt, start, m != nil, err)
+			}
+		}
+	}
+}
+
 func TestCapture_ByteOffsetsRightToLeft(t *testing.T) {
 	re := MustCompile(`.`, RightToLeft)
 	m, err := re.FindStringMatch("aéb")
