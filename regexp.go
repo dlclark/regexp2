@@ -708,7 +708,7 @@ func (re *Regexp) initCaches() {
 			}
 		},
 	}
-	if re.optimizations.MaxCachedReplacerDataEntries > 0 {
+	if re.optimizations.MaxCachedReplacerDataEntries != 0 {
 		re.replaceCache = newReplacerDataCache(re.optimizations.MaxCachedReplacerDataEntries)
 	}
 }

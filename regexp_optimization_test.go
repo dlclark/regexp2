@@ -169,6 +169,21 @@ func TestReplacerDataCacheDisabled(t *testing.T) {
 	}
 }
 
+func TestReplacerDataCacheUnbounded(t *testing.T) {
+	re := MustCompile(`a`, OptionMaxCachedReplacerDataEntries(-1), OptionMaxCachedReplacerDataBytes(-1))
+	for i := 0; i < 40; i++ {
+		if _, err := re.Replace("a", strconv.Itoa(i), -1, -1); err != nil {
+			t.Fatalf("Replace failed: %v", err)
+		}
+	}
+	if re.replaceCache == nil {
+		t.Fatalf("replaceCache was not initialized for an unbounded cache")
+	}
+	if got := len(re.replaceCache.cache); got != 40 {
+		t.Fatalf("cache size = %d, want 40", got)
+	}
+}
+
 func TestReplacerDataCacheMaxBytes(t *testing.T) {
 	re := MustCompile(`a`, OptionMaxCachedReplacerDataEntries(4), OptionMaxCachedReplacerDataBytes(3))
 	if _, err := re.Replace("a", "toolong", -1, -1); err != nil {
