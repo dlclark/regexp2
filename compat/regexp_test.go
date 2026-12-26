@@ -1,6 +1,7 @@
 package compat
 
 import (
+	"fmt"
 	"reflect"
 	"regexp"
 	"strings"
@@ -59,6 +60,28 @@ func TestRegexpMethodsReturnNilWhenNoMatch(t *testing.T) {
 	assertEqual(t, "FindStringSubmatchIndex", re.FindStringSubmatchIndex(input), std.FindStringSubmatchIndex(input))
 	assertEqual(t, "FindAllString", re.FindAllString(input, -1), std.FindAllString(input, -1))
 	assertEqual(t, "FindAllString n=0", re.FindAllString("xxx", 0), std.FindAllString("xxx", 0)) //nolint:staticcheck
+}
+
+func TestRegexpFindAllMethodsReturnNilWhenNoMatchWithLimit(t *testing.T) {
+	// `a\d` gets past the literal prefilter on "abc" but does not match, so
+	// the FindAllStringIndex path reaches the match loop too.
+	for _, pattern := range []string{`x+`, `a\d`} {
+		std := regexp.MustCompile(pattern)
+		re := MustCompile(pattern)
+		input := "abc"
+
+		for _, n := range []int{1, 2} {
+			name := fmt.Sprintf("%s n=%d ", pattern, n)
+			assertEqual(t, name+"FindAll", re.FindAll([]byte(input), n), std.FindAll([]byte(input), n))
+			assertEqual(t, name+"FindAllIndex", re.FindAllIndex([]byte(input), n), std.FindAllIndex([]byte(input), n))
+			assertEqual(t, name+"FindAllString", re.FindAllString(input, n), std.FindAllString(input, n))
+			assertEqual(t, name+"FindAllStringIndex", re.FindAllStringIndex(input, n), std.FindAllStringIndex(input, n))
+			assertEqual(t, name+"FindAllSubmatch", re.FindAllSubmatch([]byte(input), n), std.FindAllSubmatch([]byte(input), n))
+			assertEqual(t, name+"FindAllSubmatchIndex", re.FindAllSubmatchIndex([]byte(input), n), std.FindAllSubmatchIndex([]byte(input), n))
+			assertEqual(t, name+"FindAllStringSubmatch", re.FindAllStringSubmatch(input, n), std.FindAllStringSubmatch(input, n))
+			assertEqual(t, name+"FindAllStringSubmatchIndex", re.FindAllStringSubmatchIndex(input, n), std.FindAllStringSubmatchIndex(input, n))
+		}
+	}
 }
 
 func TestRegexpMethodsUseByteIndexes(t *testing.T) {
