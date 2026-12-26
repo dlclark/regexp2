@@ -492,6 +492,19 @@ func TestEscapeUnescape_Basic(t *testing.T) {
 
 }
 
+func TestUnescapeErrorExpr(t *testing.T) {
+	for _, input := range []string{`a\`, `\`, `é\Z`, `\x4`} {
+		_, err := Unescape(input)
+		var perr *syntax.Error
+		if !errors.As(err, &perr) {
+			t.Fatalf("Unescape(%q) error = %v, want *syntax.Error", input, err)
+		}
+		if perr.Expr != input {
+			t.Errorf("Unescape(%q) error Expr = %q, want %q", input, perr.Expr, input)
+		}
+	}
+}
+
 func TestGroups_Basic(t *testing.T) {
 	type d struct {
 		p    string
