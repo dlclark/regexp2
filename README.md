@@ -143,6 +143,8 @@ katakana := regexp2.MustCompile(`\p{Katakana}+`)
 notEmoji := regexp2.MustCompile(`\P{Emoji}+`)
 ```
 
+The [named blocks of .NET](https://learn.microsoft.com/dotnet/standard/base-types/character-classes-in-regular-expressions#supported-named-blocks) are supported there as well, for example `\p{IsGreek}` or `\p{IsCJKUnifiedIdeographs}`. Unlike `\p{Greek}`, which is the script, a block is a fixed range of characters. The names are case-sensitive, as in .NET.
+
 Outside ECMAScript mode, `\p{Any}` matches any character, and a leading `^` negates the class, as in RE2 and PCRE. For example, `\p{^L}` is equivalent to `\P{L}`. ECMAScript behavior is unchanged: with the `Unicode` option, `\p{Any}` is supported, but `\p{^L}` is invalid.
 
 Outside `ECMAScript|Unicode` mode, `regexp2` also supports Unicode property selection syntax in the form `\p{property=value}`. Property and value aliases are matched loosely: case, hyphens, and underscores are ignored. For example, `\p{GCB=RI}`, `\p{grapheme_cluster_break=regional_indicator}`, and `\p{grapheme-cluster-break=regional-indicator}` all refer to the same class.
