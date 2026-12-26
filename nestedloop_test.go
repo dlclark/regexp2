@@ -10,9 +10,10 @@ import (
 
 // The lengths have to come in the order in which plain backtracking first reaches them.
 func TestNestedLoopOrder(t *testing.T) {
+	type bounds struct{ m, n, p, q, limit int }
 	// backtrack appends every new length after count iterations that took length characters.
-	var backtrack func(l nestedLoop, lazy bool, count, length int64, got []int64) []int64
-	backtrack = func(l nestedLoop, lazy bool, count, length int64, got []int64) []int64 {
+	var backtrack func(l bounds, lazy bool, count, length int, got []int) []int
+	backtrack = func(l bounds, lazy bool, count, length int, got []int) []int {
 		stop := func() {
 			if count >= l.p && !slices.Contains(got, length) {
 				got = append(got, length)
@@ -37,19 +38,20 @@ func TestNestedLoopOrder(t *testing.T) {
 	}
 
 	for _, lazy := range []bool{false, true} {
-		for m := int64(2); m <= 4; m++ {
-			for _, n := range []int64{4, 5, 6, 8, 9, math.MaxInt32} {
+		for m := 2; m <= 4; m++ {
+			for _, n := range []int{4, 5, 6, 8, 9, math.MaxInt32} {
 				if n < 2*m || !lazy && n == math.MaxInt32 {
 					continue
 				}
-				for p := int64(0); p <= 4; p++ {
-					for _, q := range []int64{1, 2, 3, 5, math.MaxInt32} {
-						for limit := int64(0); limit <= 15 && p <= q; limit++ {
-							l := nestedLoop{m: m, n: n, p: p, q: q, limit: limit}
+				for p := 0; p <= 4; p++ {
+					for _, q := range []int{1, 2, 3, 5, math.MaxInt32} {
+						for limit := 0; limit <= 15 && p <= q; limit++ {
+							l := bounds{m: m, n: n, p: p, q: q, limit: limit}
 							want := backtrack(l, lazy, 0, 0, nil)
-							var got []int64
-							for ok := l.start(lazy); ok && len(got) <= len(want); ok = l.next(lazy) {
-								got = append(got, l.length(lazy))
+							var got []int
+							var loop NestedLoop
+							for ok := loop.Init(m, n, p, q, limit, lazy); ok && len(got) <= len(want); ok = loop.Next(lazy) {
+								got = append(got, int(loop.Length(lazy)))
 							}
 							if !slices.Equal(got, want) {
 								t.Fatalf("lazy %t, (X{%d,%d}){%d,%d} on %d characters: got %v, want %v", lazy, m, n, p, q, limit, got, want)
@@ -59,6 +61,41 @@ func TestNestedLoopOrder(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestNestedLoopSaveRestore(t *testing.T) {
+	const pattern = "nested-loop-stack"
+	opt := OptionMaxBacktrackingStackSize(5)
+	RegisterEngine(pattern, RuntimeEngineData{
+		CapSize:       1,
+		FindFirstChar: func(r *Runner) bool { return r.Runtextpos == 0 },
+		Execute: func(r *Runner) error {
+			var loop NestedLoop
+			if !loop.Init(2, 4, 1, 2, 5, false) || loop.Length(false) != 4 {
+				t.Fatal("expected first length 4")
+			}
+			if err := loop.Save(r, 1); err != nil {
+				return err
+			}
+			// Another iteration overwrites the local, but cannot fit on the stack.
+			if !loop.Init(2, 4, 1, 2, 2, false) {
+				t.Fatal("expected a second match")
+			}
+			if err := loop.Save(r, 3); err != ErrBacktrackingStackLimit {
+				t.Fatalf("second Save returned %v, want ErrBacktrackingStackLimit", err)
+			}
+			start := loop.Restore(r)
+			if !loop.Next(false) || loop.Length(false) != 5 {
+				t.Fatal("expected restored iterator to advance to length 5")
+			}
+			r.Capture(0, start, start+int(loop.Length(false)))
+			return nil
+		},
+	}, opt)
+	match, err := MustCompile(pattern, opt).FindStringMatch("baaaaa")
+	if err != nil || match == nil || match.String() != "aaaaa" {
+		t.Fatalf("expected aaaaa, got %v, %v", match, err)
 	}
 }
 

@@ -2,23 +2,57 @@ package regexp2
 
 import "github.com/dlclark/regexp2/v2/syntax"
 
-// nestedLoop runs (X{m,n}){p,q}, where X matches one character, m >= 2 and n >= 2*m.
+// NestedLoop enumerates distinct match lengths for (X{m,n}){p,q} in
+// backtracking order. It is shared by the interpreter and generated engines.
+// Use Init before reading the first length.
+// Pass the same lazy value to Init, Next and Length throughout iteration.
 //
 // Nothing in the loop captures, so what follows only sees how many characters it took. If that failed
 // after some length, it fails again after any other way to split the same length into iterations.
-// So next only goes through the splits that can be the first one for their length:
+// So Next only goes through the splits that can be the first one for their length:
 //
 //	greedy: first iterations of n, one of part, last iterations of m
 //	lazy:   first iterations of m, one of part, last iterations of n
 //
 // in backtracking order. A part of 0 means that there is no such iteration.
-type nestedLoop struct {
+type NestedLoop struct {
 	m, n, p, q        int64
 	limit             int64 // how many characters match X
 	first, part, last int64
 }
 
-func (l *nestedLoop) length(lazy bool) int64 {
+// Init resets the iterator and reports whether there is a first match.
+// X matches one rune, limit is the matching run length in runes, and both
+// quantifiers must have the same greediness. The bounds must come from
+// syntax.NtNestedloop (m >= 2, n >= 2*m and 0 <= p < q).
+func (l *NestedLoop) Init(m, n, p, q, limit int, lazy bool) bool {
+	*l = NestedLoop{m: int64(m), n: int64(n), p: int64(p), q: int64(q), limit: int64(limit)}
+	return l.start(lazy)
+}
+
+// Save pushes the start position and iterator progress onto the generated
+// engine's backtracking stack. It returns ErrBacktrackingStackLimit without
+// changing the stack if the configured limit would be exceeded.
+func (l *NestedLoop) Save(r *Runner, start int) error {
+	if limit := r.re.optimizations.MaxBacktrackingStackSize; limit >= 0 && r.StackDepth() > limit-5 {
+		return ErrBacktrackingStackLimit
+	}
+	r.StackPush5(start, int(l.limit), int(l.first), int(l.part), int(l.last))
+	return nil
+}
+
+// Restore pops the progress saved by Save and returns the start position.
+// The iterator must still have the same bounds and greediness.
+func (l *NestedLoop) Restore(r *Runner) int {
+	l.last = int64(r.StackPop())
+	l.part = int64(r.StackPop())
+	l.first = int64(r.StackPop())
+	l.limit = int64(r.StackPop())
+	return r.StackPop()
+}
+
+// Length returns the current match length in runes after Init or Next succeeds.
+func (l *NestedLoop) Length(lazy bool) int64 {
 	if lazy {
 		return l.first*l.m + l.part + l.last*l.n
 	}
@@ -26,15 +60,15 @@ func (l *nestedLoop) length(lazy bool) int64 {
 }
 
 // fits reports whether the split is allowed by p, q and limit.
-func (l *nestedLoop) fits(lazy bool) bool {
+func (l *NestedLoop) fits(lazy bool) bool {
 	count := l.first + l.last
 	if l.part > 0 {
 		count++
 	}
-	return l.p <= count && count <= l.q && l.length(lazy) <= l.limit
+	return l.p <= count && count <= l.q && l.Length(lazy) <= l.limit
 }
 
-func (l *nestedLoop) start(lazy bool) bool {
+func (l *NestedLoop) start(lazy bool) bool {
 	if l.limit < l.p*l.m {
 		return false
 	}
@@ -46,14 +80,16 @@ func (l *nestedLoop) start(lazy bool) bool {
 	return l.nextGreedy()
 }
 
-func (l *nestedLoop) next(lazy bool) bool {
+// Next advances to the next distinct match length and reports whether one exists.
+// Call it only after Init or Next succeeds.
+func (l *NestedLoop) Next(lazy bool) bool {
 	if lazy {
 		return l.nextLazy()
 	}
 	return l.nextGreedy()
 }
 
-func (l *nestedLoop) nextGreedy() bool {
+func (l *NestedLoop) nextGreedy() bool {
 	for {
 		switch {
 		case l.last > 0 && l.first+1 >= l.p:
@@ -72,7 +108,7 @@ func (l *nestedLoop) nextGreedy() bool {
 	}
 }
 
-func (l *nestedLoop) setGreedyPart(part int64) {
+func (l *NestedLoop) setGreedyPart(part int64) {
 	l.part, l.last = part, 0
 	if part < l.m {
 		l.part = 0
@@ -83,7 +119,7 @@ func (l *nestedLoop) setGreedyPart(part int64) {
 	}
 }
 
-func (l *nestedLoop) nextLazy() bool {
+func (l *NestedLoop) nextLazy() bool {
 	if l.part == 0 {
 		l.first++
 		if l.fits(true) {
@@ -96,7 +132,7 @@ func (l *nestedLoop) nextLazy() bool {
 		switch {
 		case l.part > 0 && l.last == 0 && rest > 0:
 			l.last = rest
-		case l.part > 0 && l.part < l.n && (l.part < 2*l.m || l.length(true) <= l.limit):
+		case l.part > 0 && l.part < l.n && (l.part < 2*l.m || l.Length(true) <= l.limit):
 			l.part, l.last = l.part+1, 0
 		case l.first > 0:
 			l.first, l.part, l.last = l.first-1, l.m+1, 0
@@ -115,13 +151,13 @@ func (l *nestedLoop) nextLazy() bool {
 func (r *Runner) runNestedLoop(backtracking bool) bool {
 	op := syntax.InstOp(r.operand(0))
 	lazy := op == syntax.Onelazy || op == syntax.Notonelazy || op == syntax.Setlazy
-	l := nestedLoop{m: int64(r.operand(2)), n: int64(r.operand(3)), p: int64(r.operand(4)), q: int64(r.operand(5))}
+	l := NestedLoop{m: int64(r.operand(2)), n: int64(r.operand(3)), p: int64(r.operand(4)), q: int64(r.operand(5))}
 	start := r.textPos()
 	if backtracking {
 		r.trackPopN(5)
 		start, l.limit = r.trackPeek(), int64(r.trackPeekN(1))
 		l.first, l.part, l.last = int64(r.trackPeekN(2)), int64(r.trackPeekN(3)), int64(r.trackPeekN(4))
-		if !l.next(lazy) {
+		if !l.Next(lazy) {
 			return false
 		}
 	} else {
@@ -131,7 +167,7 @@ func (r *Runner) runNestedLoop(backtracking bool) bool {
 		}
 	}
 	r.trackPush5(start, int(l.limit), int(l.first), int(l.part), int(l.last))
-	r.textto(start + int(l.length(lazy))*r.bump())
+	r.textto(start + int(l.Length(lazy))*r.bump())
 	return true
 }
 
