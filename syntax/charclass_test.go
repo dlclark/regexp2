@@ -48,6 +48,20 @@ func TestCharSetSerializeRoundTrip(t *testing.T) {
 	})
 }
 
+func TestCharSetSerializeSurrogates(t *testing.T) {
+	// UTF-8 has no form for surrogates, but U+D7FF and U+E000 next to them do.
+	for _, r := range []SingleRange{
+		{'\ud7ff', '\ud7ff'}, {0xd800, 0xdbff}, {0xdc00, 0xdfff}, {0xd83d, 0xd83d}, {'\ue000', '\ufffd'},
+	} {
+		set := &CharSet{}
+		set.addRange(r.First, r.Last)
+		restored := NewCharSetRuntime(string(set.Hash()))
+		if !set.Equals(&restored) {
+			t.Errorf("%U-%U was restored as %v", r.First, r.Last, &restored)
+		}
+	}
+}
+
 func TestCategorySetCopyAndSerialization(t *testing.T) {
 	// Cached membership data must survive Copy and be reconstructed by
 	// NewCharSetRuntime, including categories inside composed sets.

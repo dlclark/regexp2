@@ -678,7 +678,11 @@ func (w *writer) stringCode(str []rune) int {
 		return 0
 	}
 
-	hash := string(str)
+	buf := &bytes.Buffer{}
+	for _, ch := range str {
+		writeRune(buf, ch)
+	}
+	hash := buf.String()
 	i, ok := w.stringhash[hash]
 	if !ok {
 		i = len(w.stringhash)

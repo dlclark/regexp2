@@ -709,7 +709,7 @@ func findFixedDistanceString(fixedDistanceSets []FixedDistanceSet) *FixedDistanc
 			if i < len(fixedDistanceSets) {
 				chars = fixedDistanceSets[i].Chars
 			}
-			invalidChars := len(chars) != 1 || fixedDistanceSets[i].Negated
+			invalidChars := len(chars) != 1 || fixedDistanceSets[i].Negated || isSurrogate(chars[0])
 
 			// If the current set ends a sequence (or we've walked off the end), see whether
 			// what we've gathered constitues a valid string, and if it's better than the
