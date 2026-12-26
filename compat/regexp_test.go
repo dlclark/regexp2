@@ -45,6 +45,28 @@ func TestRegexpMethodsMatchStdlib(t *testing.T) {
 	assertEqual(t, "FindAllStringSubmatchIndex", re.FindAllStringSubmatchIndex(input, -1), std.FindAllStringSubmatchIndex(input, -1))
 }
 
+func TestAppendToByteMatchPreservesInput(t *testing.T) {
+	const pattern = `(ab)c`
+	std := regexp.MustCompile(pattern)
+	re := MustCompile(pattern)
+	for _, tt := range []struct {
+		name string
+		find func(Matcher, []byte) []byte
+	}{
+		{"Find", func(r Matcher, b []byte) []byte { return r.Find(b) }},
+		{"FindAll", func(r Matcher, b []byte) []byte { return r.FindAll(b, -1)[0] }},
+		{"FindSubmatch", func(r Matcher, b []byte) []byte { return r.FindSubmatch(b)[1] }},
+		{"FindAllSubmatch", func(r Matcher, b []byte) []byte { return r.FindAllSubmatch(b, -1)[0][1] }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			input, control := []byte("abcabc"), []byte("abcabc")
+			match, want := tt.find(re, input), tt.find(std, control)
+			assertEqual(t, tt.name, append(match, '!'), append(want, '!'))
+			assertEqual(t, "input after append", string(input), string(control))
+		})
+	}
+}
+
 func TestRegexpMethodsReturnNilWhenNoMatch(t *testing.T) {
 	std := regexp.MustCompile(`x+`)
 	re := MustCompile(`x+`)
