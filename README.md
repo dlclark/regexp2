@@ -272,6 +272,7 @@ For pooled buffer cache options, set `n` to `0` to disable pooling, or `-1` to a
 ## RE2 compatibility mode
 The default mode uses .NET-style syntax and matching features subject to the [compatibility and case-folding policy](#compatibility-and-unicode-case-folding). The `RE2` option increases compatibility with Go's RE2-based `regexp` package. Using the `RE2` option when compiling a regexp will not take away any features, but will change the following behaviors:
 * add support for named ascii character classes (e.g. `[[:foo:]]`)
+* read a hyphen before a named ascii character class as a character instead of the start of a .NET class subtraction (e.g. `[\w-[:space:]]` matches word characters, `-` and whitespace). Other subtractions still work (e.g. `[a-z-[aeiou]]` and `[\w-[[:digit:]]]`). After a single character the hyphen makes a range, as in Go, so `[a-[:word:]]` is an error.
 * add support for python-style capture groups (e.g. `(?P<name>re)`)
 * add support for python-style named backreferences (e.g. `(?P=name)`)
 * change singleline behavior for `$` to only match end of string (like RE2) (see [#24](https://github.com/dlclark/regexp2/issues/24))
