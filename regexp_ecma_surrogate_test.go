@@ -123,6 +123,10 @@ func TestSurrogateCodeUnitRunes(t *testing.T) {
 		{"alternation with a short branch", `\ude00|\ude00y|xy`, []rune{'x', 0xde00}, 1, 1},
 		{"half after a loop", `[a-z]+\ude00y`, []rune{'x', 0xd83d, 'x', 0xde00, 'y'}, 2, 3},
 		{"half is not the replacement character", `\ufffd{2}|[\ufffd\ufffe]`, pair, -1, 0},
+		{"letters before a half", `ab\ud83d`, []rune{'a', 'b', 'x', 'a', 'b', 0xd83d, 'y'}, 3, 3},
+		{"letters after a half", `\ude00ab`, []rune{'y', 0xde00, 'a', 'b', 'x', 'a', 'b'}, 1, 3},
+		{"letters around a half", `ab\ud83dcd`, []rune{'c', 'd', 'a', 'b', 0xd83d, 'c', 'd', 'a', 'b'}, 2, 5},
+		{"letters between halves", `ab\ud83dcd\ude00ef`, []rune{'c', 'd', 'a', 'b', 0xd83d, 'c', 'd', 0xde00, 'e', 'f'}, 2, 8},
 	} {
 		for _, opts := range []RegexOptions{None, ECMAScript, ECMAScript | IgnoreCase, RightToLeft} {
 			t.Run(fmt.Sprintf("%s/%d", tt.name, opts), func(t *testing.T) {
@@ -148,6 +152,17 @@ func TestSurrogateCodeUnitRunes(t *testing.T) {
 					t.Errorf("MatchRunes(%U) = %v, %v; want %v, nil", tt.input, matched, err, tt.index >= 0)
 				}
 			})
+		}
+	}
+}
+
+// U+FFFD is what a surrogate becomes in a string, but it is a different character.
+func TestSurrogateDoesNotMatchReplacementCharacter(t *testing.T) {
+	for _, pattern := range []string{`\ud83d`, `\ud83d{2}`, `\ud83d\ud83d`, `[\ud83d\ud83e]`} {
+		for _, opts := range []RegexOptions{None, ECMAScript, RightToLeft} {
+			if matched, err := MustCompile(pattern, opts).MatchString("\ufffd\ufffd"); err != nil || matched {
+				t.Errorf("%s with options %d on two U+FFFD = %v, %v; want false, nil", pattern, opts, matched, err)
+			}
 		}
 	}
 }

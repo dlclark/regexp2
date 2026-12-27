@@ -255,6 +255,17 @@ func beforeSurrogate(str []rune) []rune {
 	return str
 }
 
+// afterSurrogate returns the part of str after its last surrogate, which is what
+// a right-to-left search reaches first.
+func afterSurrogate(str []rune) []rune {
+	for i := len(str) - 1; i >= 0; i-- {
+		if isSurrogate(str[i]) {
+			return str[i+1:]
+		}
+	}
+	return str
+}
+
 // Processes the node, adding any prefix text to the builder.
 // Returns whether processing should continue with subsequent nodes.
 func tryFindPrefix(node *RegexNode, vsb *bytes.Buffer) bool {
@@ -328,9 +339,13 @@ func tryFindPrefix(node *RegexNode, vsb *bytes.Buffer) bool {
 
 	// Multiple characters
 	case NtMulti:
+		if rtl {
+			vsb.WriteString(string(afterSurrogate(node.Str)))
+			return false
+		}
 		str := beforeSurrogate(node.Str)
 		vsb.WriteString(string(str))
-		return len(str) == len(node.Str) && !rtl
+		return len(str) == len(node.Str)
 
 	// Loop of one character
 	case NtOneloop /*NtOneloopatomic,*/, NtOnelazy:
