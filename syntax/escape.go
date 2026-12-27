@@ -86,6 +86,8 @@ func Unescape(input string) (string, error) {
 
 	p := parser{}
 	p.setPattern(input[idx+1:])
+	// patternRaw is only used to report errors, so keep the whole input there
+	p.patternRaw = input
 	for {
 		if p.rightMost() {
 			return "", p.getErr(ErrIllegalEndEscape)
