@@ -129,6 +129,8 @@ type parser struct {
 
 	patternRaw string
 	pattern    []rune
+	// position of the last ":]" in pattern, 0 if there is none
+	lastNameEnd int
 
 	currentPos int
 
@@ -206,9 +208,13 @@ func Parse(re string, op ParseOptions) (*RegexTree, error) {
 func (p *parser) setPattern(pattern string) {
 	p.patternRaw = pattern
 	p.pattern = make([]rune, 0, len(pattern))
+	p.lastNameEnd = 0
 
 	//populate our rune array to handle utf8 encoding
 	for _, r := range pattern {
+		if n := len(p.pattern); r == ']' && n > 0 && p.pattern[n-1] == ':' {
+			p.lastNameEnd = n - 1
+		}
 		p.pattern = append(p.pattern, r)
 	}
 }
@@ -2179,7 +2185,7 @@ func (p *parser) scanCharSet(caseInsensitive, scanOnly bool) (*CharSet, error) {
 					}
 				}
 				if !named {
-					if !scanOnly && p.useRE2() && strings.Contains(string(p.pattern[p.textpos():]), ":]") {
+					if !scanOnly && p.useRE2() && p.textpos() <= p.lastNameEnd {
 						// closed later on, so this is a name that does not exist
 						return nil, p.getErr(ErrInvalidCharRange)
 					}
