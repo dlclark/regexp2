@@ -818,3 +818,30 @@ func BenchmarkLiteralMatch(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkLoops(b *testing.B) {
+	for _, bm := range []struct {
+		name, pattern, input string
+		options              RegexOptions
+	}{
+		{"one", `a*b`, strings.Repeat("a", 64) + "b", 0},
+		{"notone", `"[^"]*"`, `"` + strings.Repeat("a", 64) + `"`, 0},
+		{"set", `[a-z_][a-z0-9_]*\(`, strings.Repeat("a", 64) + "(", 0},
+		{"set short", `[a-z_][a-z0-9_]*\(`, "len(", 0},
+		{"one short", `a*b`, "ab", 0},
+		{"set backtrack", `\w+\d;`, strings.Repeat("a1", 32) + ";", 0},
+		{"one rtl", `ba*`, "b" + strings.Repeat("a", 64), RightToLeft},
+		{"notone rtl", `"[^"]*"`, `"` + strings.Repeat("a", 64) + `"`, RightToLeft},
+		{"set rtl", `\([a-z0-9_]*`, "(" + strings.Repeat("a", 64), RightToLeft},
+	} {
+		b.Run(bm.name, func(b *testing.B) {
+			re := MustCompile(bm.pattern, bm.options)
+			input := []rune(bm.input)
+			for b.Loop() {
+				if m, err := re.MatchRunes(input); err != nil || !m {
+					b.Fatalf("got %v, %v", m, err)
+				}
+			}
+		})
+	}
+}

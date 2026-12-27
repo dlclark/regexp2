@@ -869,11 +869,22 @@ func executeDefault(r *Runner) error {
 			ch := rune(r.operand(0))
 			i := c
 
-			for ; i > 0; i-- {
-				if r.forwardcharnext() != ch {
-					r.backwardnext()
-					break
+			if r.rightToLeft {
+				text := r.Runtext[r.Runtextpos-c : r.Runtextpos]
+				for i = len(text); i > 0; i-- {
+					if text[i-1] != ch {
+						break
+					}
 				}
+				r.Runtextpos -= c - i
+			} else {
+				for _, next := range r.Runtext[r.Runtextpos : r.Runtextpos+c] {
+					if next != ch {
+						break
+					}
+					i--
+				}
+				r.Runtextpos += c - i
 			}
 
 			if c > i && r.operator == syntax.Oneloop {
@@ -894,11 +905,22 @@ func executeDefault(r *Runner) error {
 			ch := rune(r.operand(0))
 			i := c
 
-			for ; i > 0; i-- {
-				if r.forwardcharnext() == ch {
-					r.backwardnext()
-					break
+			if r.rightToLeft {
+				text := r.Runtext[r.Runtextpos-c : r.Runtextpos]
+				for i = len(text); i > 0; i-- {
+					if text[i-1] == ch {
+						break
+					}
 				}
+				r.Runtextpos -= c - i
+			} else {
+				for _, next := range r.Runtext[r.Runtextpos : r.Runtextpos+c] {
+					if next == ch {
+						break
+					}
+					i--
+				}
+				r.Runtextpos += c - i
 			}
 
 			if c > i && r.operator == syntax.Notoneloop {
@@ -919,11 +941,22 @@ func executeDefault(r *Runner) error {
 			set := r.code.Sets[r.operand(0)]
 			i := c
 
-			for ; i > 0; i-- {
-				if !set.Contains(r.forwardcharnext()) {
-					r.backwardnext()
-					break
+			if r.rightToLeft {
+				text := r.Runtext[r.Runtextpos-c : r.Runtextpos]
+				for i = len(text); i > 0; i-- {
+					if !set.Contains(text[i-1]) {
+						break
+					}
 				}
+				r.Runtextpos -= c - i
+			} else {
+				for _, next := range r.Runtext[r.Runtextpos : r.Runtextpos+c] {
+					if !set.Contains(next) {
+						break
+					}
+					i--
+				}
+				r.Runtextpos += c - i
 			}
 
 			if c > i && r.operator == syntax.Setloop {
@@ -1510,14 +1543,6 @@ func (r *Runner) refmatch(index, length int) bool {
 	}
 	r.Runtextpos = pos
 	return true
-}
-
-func (r *Runner) backwardnext() {
-	if r.rightToLeft {
-		r.Runtextpos++
-	} else {
-		r.Runtextpos--
-	}
 }
 
 func (r *Runner) charAt(j int) rune {
