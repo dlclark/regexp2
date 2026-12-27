@@ -869,3 +869,88 @@ func TestUnicodeClassNegationAndAny(t *testing.T) {
 		t.Error("ECMAScript should not accept a negated property name")
 	}
 }
+
+func TestRE2CaptureOrderMatchesStdlib(t *testing.T) {
+	pattern := `(?<first>this).+?(testing).+?(?<last>stuff)`
+	re := MustCompile(pattern, RE2)
+	m, err := re.FindStringMatch(`this is a testing stuff`)
+	if err != nil {
+		t.Fatalf("unexpected match err: %v", err)
+	}
+	if m == nil {
+		t.Fatal("expected match")
+	}
+	if want, got := []string{"0", "first", "2", "last"}, re.GetGroupNames(); !slices.Equal(want, got) {
+		t.Fatalf("group names wanted %v got %v", want, got)
+	}
+	groups := m.Groups()
+	for i, want := range []string{"this is a testing stuff", "this", "testing", "stuff"} {
+		if got := groups[i].String(); want != got {
+			t.Fatalf("group %d wanted %q got %q", i, want, got)
+		}
+	}
+	if got := re.GroupNumberFromName("first"); got != 1 {
+		t.Fatalf("GroupNumberFromName(first) = %d, want 1", got)
+	}
+	// Numeric backreferences follow the same pattern order in RE2 mode.
+	backref := MustCompile(`(?<word>\w+)-(\w+)-\1-\2`, RE2)
+	if ok, err := backref.MatchString("abc-def-abc-def"); err != nil || !ok {
+		t.Fatalf("backreference match = %v, %v; want true, nil", ok, err)
+	}
+	if ok, err := backref.MatchString("abc-def-def-abc"); err != nil || ok {
+		t.Fatalf("backreference mismatch = %v, %v; want false, nil", ok, err)
+	}
+}
+
+func TestRE2NumericGroupNamesAreOrdinaryNames(t *testing.T) {
+	for _, tt := range []struct {
+		pattern string
+		names   []string
+		groups  []string
+	}{
+		{`(?<5>a)`, []string{"0", "5"}, []string{"a", "a"}},
+		{`(?<2>a)(b)`, []string{"0", "2", ""}, []string{"ab", "a", "b"}},
+		{`(?P<2>a)(b)`, []string{"0", "2", ""}, []string{"ab", "a", "b"}},
+		{`(?<0>a)`, []string{"", "0"}, []string{"a", "a"}},
+		{`(?<01>a)(b)`, []string{"0", "01", "2"}, []string{"ab", "a", "b"}},
+	} {
+		re := MustCompile(tt.pattern, RE2)
+		if got := re.GetGroupNames(); !slices.Equal(tt.names, got) {
+			t.Fatalf("%s group names wanted %v got %v", tt.pattern, tt.names, got)
+		}
+		m, err := re.FindStringMatch("ab")
+		if err != nil || m == nil {
+			t.Fatalf("%s match = %v, %v", tt.pattern, m, err)
+		}
+		for i, want := range tt.groups {
+			if got := m.Groups()[i].String(); want != got {
+				t.Fatalf("%s group %d wanted %q got %q", tt.pattern, i, want, got)
+			}
+		}
+	}
+	// Default mode keeps .NET explicit-slot numbering.
+	re := MustCompile(`(?<5>a)(b)`)
+	if want, got := []string{"0", "1", "5"}, re.GetGroupNames(); !slices.Equal(want, got) {
+		t.Fatalf("default group names wanted %v got %v", want, got)
+	}
+}
+
+func TestRE2ReplacementAndDuplicateNames(t *testing.T) {
+	re := MustCompile(`(?<first>a)(b)`, RE2)
+	if got, err := re.Replace("ab", "$2$1 ${first} $0", -1, -1); err != nil || got != "ba a ab" {
+		t.Fatalf("Replace = %q, %v; want %q, nil", got, err, "ba a ab")
+	}
+	// Duplicate names keep the .NET shared-slot extension in RE2 mode,
+	// unlike Go's regexp, which gives each declaration its own slot.
+	dup := MustCompile(`(?<x>a)(b)(?<x>c)`, RE2)
+	m, err := dup.FindStringMatch("abc")
+	if err != nil || m == nil {
+		t.Fatalf("duplicate-name match = %v, %v", m, err)
+	}
+	if want, got := []string{"0", "x", "2"}, dup.GetGroupNames(); !slices.Equal(want, got) {
+		t.Fatalf("duplicate group names wanted %v got %v", want, got)
+	}
+	if got := m.GroupByName("x"); got == nil || got.String() != "c" || len(got.Captures) != 2 {
+		t.Fatalf("duplicate group = %v, want last capture %q with 2 captures", got, "c")
+	}
+}

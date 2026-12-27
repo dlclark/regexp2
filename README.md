@@ -274,6 +274,7 @@ The default mode uses .NET-style syntax and matching features subject to the [co
 * add support for named ascii character classes (e.g. `[[:foo:]]`)
 * read a hyphen before a named ascii character class as a character instead of the start of a .NET class subtraction (e.g. `[\w-[:space:]]` matches word characters, `-` and whitespace). Other subtractions still work (e.g. `[a-z-[aeiou]]` and `[\w-[[:digit:]]]`). After a single character the hyphen makes a range, as in Go, so `[a-[:word:]]` is an error.
 * add support for python-style capture groups (e.g. `(?P<name>re)`)
+* assign named and unnamed capture slots in pattern order, as Go's `regexp` does, instead of appending named captures after unnamed captures as in .NET. Numeric backreferences and replacement group references follow the same numbering, and a numeric group name such as `(?<2>a)` is an ordinary name in pattern order rather than an explicit .NET capture slot. Duplicate group names still share one slot, as in .NET, instead of getting separate slots as in Go
 * add support for python-style named backreferences (e.g. `(?P=name)`)
 * change singleline behavior for `$` to only match end of string (like RE2) (see [#24](https://github.com/dlclark/regexp2/issues/24))
 * change the character classes `\d` `\s` and `\w` to match the same characters as RE2. NOTE: if you also use the `ECMAScript` option then this will change the `\s` character class to match ECMAScript instead of RE2.  ECMAScript allows more whitespace characters in `\s` than RE2 (but still fewer than the the default behavior).

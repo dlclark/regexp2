@@ -158,3 +158,15 @@ func assertEqual(t *testing.T, name string, got, want any) {
 		t.Fatalf("%s = %#v, want %#v", name, got, want)
 	}
 }
+
+func TestRegexpNamedCaptureOrderMatchesStdlib(t *testing.T) {
+	pattern := `(?<first>a)(b)?`
+	std := regexp.MustCompile(pattern)
+	re := MustCompile(pattern, regexp2.RE2)
+	for _, input := range []string{"a", "ab", "xab"} {
+		assertEqual(t, "FindStringSubmatch", re.FindStringSubmatch(input), std.FindStringSubmatch(input))
+		assertEqual(t, "FindStringSubmatchIndex", re.FindStringSubmatchIndex(input), std.FindStringSubmatchIndex(input))
+		assertEqual(t, "FindAllStringSubmatch", re.FindAllStringSubmatch(input, -1), std.FindAllStringSubmatch(input, -1))
+		assertEqual(t, "FindAllStringSubmatchIndex", re.FindAllStringSubmatchIndex(input, -1), std.FindAllStringSubmatchIndex(input, -1))
+	}
+}
