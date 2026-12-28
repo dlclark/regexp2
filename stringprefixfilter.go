@@ -203,6 +203,11 @@ func stringIndexPrefixesFilter(prefixes []string, ignoreCase bool, minRequiredLe
 	if len(prefixes) == 0 {
 		return nil
 	}
+	for _, prefix := range prefixes {
+		if prefix == "" {
+			return nil
+		}
+	}
 	if ignoreCase {
 		for _, prefix := range prefixes {
 			if !isASCIIString(prefix) {
@@ -382,6 +387,9 @@ func stringFixedDistanceStringFilter(literal string, distance, minRequiredLength
 
 func stringLiteralAfterLoopFilter(literal *syntax.LiteralAfterLoop, minRequiredLength int) StringPrefixFilter {
 	if literal == nil || literal.LoopNode == nil || literal.LoopNode.Set == nil {
+		return nil
+	}
+	if len(literal.Runes) > 0 && literal.String == "" {
 		return nil
 	}
 	if literal.StringIgnoreCase && (literal.String == "" || !isASCIIString(literal.String)) {

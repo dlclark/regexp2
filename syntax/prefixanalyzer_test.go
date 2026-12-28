@@ -473,4 +473,3 @@ func TestFindPrefixesWithSurrogateRunes(t *testing.T) {
 		t.Fatalf("findPrefix mismatch: got %v, want %v", prefix, surrogatePair)
 	}
 }
-

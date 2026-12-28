@@ -45,7 +45,7 @@ type Regexp struct {
 	pattern       string // as passed to Compile
 	unmarshalable bool
 	options       RegexOptions // options
-	debug   bool
+	debug         bool
 
 	caps                  map[int]int      // public group number -> dense capture slot
 	capnames              map[string]int   // capture group name -> first public group number
@@ -112,22 +112,30 @@ func compileRunes(pattern []rune, c compileConfig) (*Regexp, error) {
 		RegexOptions:         syntax.RegexOptions(c.regexOptions),
 		MaintainCaptureOrder: c.maintainCaptureOrder,
 		CodeGen:              c.codeGen,
+		MaxNestingDepth:      c.maxNestingDepth,
 	}
 	tree, err := syntax.ParseRunes(pattern, parseOptions)
 	if err != nil {
 		return nil, err
 	}
+	validUTF8 := validUTF8Runes(pattern)
 	re, err := compileTree(string(pattern), tree, c)
 	if err != nil {
 		return nil, err
 	}
-	for _, r := range pattern {
-		if !utf8.ValidRune(r) {
-			re.unmarshalable = true
-			break
-		}
+	if !validUTF8 {
+		re.unmarshalable = true
 	}
 	return re, nil
+}
+
+func validUTF8Runes(pattern []rune) bool {
+	for _, r := range pattern {
+		if !utf8.ValidRune(r) {
+			return false
+		}
+	}
+	return true
 }
 
 func compileTree(pattern string, tree *syntax.RegexTree, c compileConfig) (*Regexp, error) {
@@ -212,9 +220,10 @@ func MustCompileRunes(pattern []rune, options ...CompileOption) *Regexp {
 	c := newCompileConfig(options)
 
 	// lookup if we have a pre-built state machine for this pattern and options
-	regexp := getEngineRegexp(string(pattern), c)
-	if regexp != nil {
-		return regexp
+	if validUTF8Runes(pattern) {
+		if regexp := getEngineRegexp(string(pattern), c); regexp != nil {
+			return regexp
+		}
 	}
 
 	regexp, err := compileRunes(pattern, c)

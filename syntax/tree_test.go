@@ -580,4 +580,3 @@ func TestParseRunes(t *testing.T) {
 		}
 	})
 }
-

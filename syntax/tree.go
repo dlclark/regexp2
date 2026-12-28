@@ -2564,11 +2564,3 @@ func (n *RegexNode) FirstCharOfOneOrMulti() rune {
 	}
 	return n.Str[0]
 }
-
-func repeatRune(r rune, count int) []rune {
-	res := make([]rune, count)
-	for i := range res {
-		res[i] = r
-	}
-	return res
-}

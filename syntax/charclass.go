@@ -284,33 +284,6 @@ func (c CharSet) mapHashFill(buf *bytes.Buffer) {
 	}
 }
 
-// isSurrogate reports whether ch is a UTF-16 surrogate code point. Such runes
-// have no UTF-8 encoding: converting them to a string gives U+FFFD, which makes
-// all of them look the same.
-func isSurrogate(ch rune) bool {
-	return ch >= 0xD800 && ch <= 0xDFFF
-}
-
-// writeRune writes ch as UTF-8, extending the three-byte form to surrogates so
-// that every rune has its own encoding.
-func writeRune(buf *bytes.Buffer, ch rune) {
-	if isSurrogate(ch) {
-		buf.Write([]byte{0xE0 | byte(ch>>12), 0x80 | byte(ch>>6)&0x3F, 0x80 | byte(ch)&0x3F})
-		return
-	}
-	buf.WriteRune(ch)
-}
-
-// readRune reads a rune written by writeRune.
-func readRune(buf *bytes.Buffer) rune {
-	if b := buf.Bytes(); len(b) >= 3 && b[0] == 0xED && b[1] >= 0xA0 {
-		buf.Next(3)
-		return 0xD000 | rune(b[1]&0x3F)<<6 | rune(b[2]&0x3F)
-	}
-	ch, _, _ := buf.ReadRune()
-	return ch
-}
-
 func NewCharSetRuntime(buf string) CharSet {
 	retVal := CharSet{}
 	b := bytes.NewBufferString(buf)

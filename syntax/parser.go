@@ -201,8 +201,12 @@ func Parse(re string, op ParseOptions) (*RegexTree, error) {
 
 // ParseRunes converts a regex rune slice into a parse tree
 func ParseRunes(re []rune, op ParseOptions) (*RegexTree, error) {
+	if op.MaxNestingDepth <= 0 {
+		op.MaxNestingDepth = DefaultMaxNestingDepth
+	}
 	p := parser{
 		options:              op.RegexOptions,
+		maxNestingDepth:      op.MaxNestingDepth,
 		caps:                 make(map[int]int),
 		maintainCaptureOrder: op.MaintainCaptureOrder || (op.RegexOptions&ECMAScript) != 0,
 	}
@@ -254,7 +258,13 @@ func (p *parser) setPattern(pattern string) {
 func (p *parser) setPatternRunes(pattern []rune) {
 	p.patternRaw = string(pattern)
 	p.pattern = make([]rune, len(pattern))
+	p.lastNameEnd = 0
 	copy(p.pattern, pattern)
+	for i := 1; i < len(p.pattern); i++ {
+		if p.pattern[i] == ']' && p.pattern[i-1] == ':' {
+			p.lastNameEnd = i - 1
+		}
+	}
 }
 func (p *parser) getErr(code ErrorCode, args ...interface{}) error {
 	return &Error{Code: code, Expr: p.patternRaw, Args: args}
