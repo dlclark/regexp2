@@ -1,6 +1,7 @@
 package syntax
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"testing"
@@ -214,29 +215,26 @@ func TestFindPrefix(t *testing.T) {
 	}
 }
 
-// Prefixes stop at a surrogate. A right-to-left search starts at the other end,
-// so it needs the text after the last surrogate.
+// Prefixes keep surrogate code units intact without replacing them with U+FFFD.
 func TestFindPrefixSurrogates(t *testing.T) {
 	for _, s := range []struct {
-		p, ltr, rtl string
+		p    string
+		want []rune
 	}{
-		{`ab\ud83d`, "ab", ""},
-		{`\ud83dab`, "", "ab"},
-		{`ab\ud83dcd`, "ab", "cd"},
-		{`ab\ud83dcd\ude00ef`, "ab", "ef"},
-		{`(ab\ud83dcd)`, "ab", "cd"},
-		{`ab\ue03dcd`, "ab\ue03dcd", "ab\ue03dcd"},
+		{`ab\ud83d`, []rune{'a', 'b', 0xd83d}},
+		{`\ud83dab`, []rune{0xd83d, 'a', 'b'}},
+		{`ab\ud83dcd`, []rune{'a', 'b', 0xd83d, 'c', 'd'}},
+		{`ab\ud83dcd\ude00ef`, []rune{'a', 'b', 0xd83d, 'c', 'd', 0xde00, 'e', 'f'}},
+		{`(ab\ud83dcd)`, []rune{'a', 'b', 0xd83d, 'c', 'd'}},
+		{`ab\ue03dcd`, []rune{'a', 'b', 0xe03d, 'c', 'd'}},
 	} {
-		for _, dir := range []struct {
-			opt  RegexOptions
-			want string
-		}{{0, s.ltr}, {RightToLeft, s.rtl}} {
-			tree, err := Parse(s.p, ParseOptions{RegexOptions: dir.opt})
+		for _, opt := range []RegexOptions{0, RightToLeft} {
+			tree, err := Parse(s.p, ParseOptions{RegexOptions: opt})
 			if err != nil {
 				t.Fatalf("failed to parse %s: %v", s.p, err)
 			}
-			if got := findPrefix(tree.Root); got != dir.want {
-				t.Errorf("prefix of %s with options %d = %q, want %q", s.p, dir.opt, got, dir.want)
+			if got := findPrefix(tree.Root); !slices.Equal(got, s.want) {
+				t.Errorf("prefix of %s with options %d = %U, want %U", s.p, opt, got, s.want)
 			}
 		}
 	}
@@ -306,7 +304,14 @@ func TestFindPrefixes(t *testing.T) {
 			if err != nil {
 				t.Fatalf("failed to parse %s: %v", s.p, err)
 			}
-			vals := findPrefixes(tree.Root, s.ignoreCase)
+			runeVals := findPrefixes(tree.Root, s.ignoreCase)
+			var vals []string
+			if runeVals != nil {
+				vals = make([]string, len(runeVals))
+				for i, r := range runeVals {
+					vals[i] = string(r)
+				}
+			}
 
 			slices.Sort(vals)
 			slices.Sort(s.expected)
@@ -435,3 +440,37 @@ func TestFindOptimizationsRequiredLandmarkChainAnchors(t *testing.T) {
 		t.Fatalf("Anchors = %v, want NtBoundary and NtBol once each", got)
 	}
 }
+
+func TestFindPrefixesWithSurrogateRunes(t *testing.T) {
+	// Verify that patterns with surrogate code points preserve their exact runes
+	// without being corrupted to utf8.RuneError (0xFFFD).
+	pattern := []rune{'[', 0xDCA9, '-', 0xDCAB, ']', 'x'}
+	tree, err := ParseRunes(pattern, ParseOptions{})
+	if err != nil {
+		t.Fatalf("failed to parse runes: %v", err)
+	}
+
+	prefixes := findPrefixes(tree.Root, false)
+	if len(prefixes) != 3 {
+		t.Fatalf("expected 3 prefixes, got %d", len(prefixes))
+	}
+	expected := [][]rune{{0xDCA9, 'x'}, {0xDCAA, 'x'}, {0xDCAB, 'x'}}
+	slices.SortFunc(prefixes, func(a, b []rune) int { return cmp.Compare(a[0], b[0]) })
+	for i, want := range expected {
+		if !slices.Equal(prefixes[i], want) {
+			t.Fatalf("prefix %d mismatch: got %v, want %v", i, prefixes[i], want)
+		}
+	}
+
+	// Verify findPrefix on literal surrogate pair
+	surrogatePair := []rune{0xD83D, 0xDCA9, 'a', 'b'}
+	tree2, err := ParseRunes(surrogatePair, ParseOptions{})
+	if err != nil {
+		t.Fatalf("failed to parse surrogate pair: %v", err)
+	}
+	prefix := findPrefix(tree2.Root)
+	if !slices.Equal(prefix, surrogatePair) {
+		t.Fatalf("findPrefix mismatch: got %v, want %v", prefix, surrogatePair)
+	}
+}
+
