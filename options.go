@@ -1,5 +1,7 @@
 package regexp2
 
+import "github.com/dlclark/regexp2/v2/syntax"
+
 var (
 	// DefaultUnmarshalOptions used when unmarshaling a regex from text
 	DefaultUnmarshalOptions = None
@@ -67,10 +69,11 @@ type CompileOption interface {
 
 type compileConfig struct {
 	regexOptions         RegexOptions
-	optimizations        OptimizationOptions
 	codeGen              bool
 	debug                bool
 	maintainCaptureOrder bool
+	optimizations        OptimizationOptions
+	maxNestingDepth      int
 }
 
 type compileOptionFunc func(*compileConfig)
@@ -102,7 +105,19 @@ func newCompileConfig(options []CompileOption) compileConfig {
 			option.applyCompileOption(&c)
 		}
 	}
+	if c.maxNestingDepth <= 0 {
+		c.maxNestingDepth = syntax.DefaultMaxNestingDepth
+	}
 	return c
+}
+
+// OptionMaxNestingDepth limits the number of nested groups and, independently,
+// the number of nested character class subtractions. Nonpositive values restore
+// the default of 10,000. Raising the limit can cause a Go stack overflow.
+func OptionMaxNestingDepth(n int) CompileOption {
+	return compileOptionFunc(func(c *compileConfig) {
+		c.maxNestingDepth = n
+	})
 }
 
 // OptionMaxBacktrackingStackSize limits the number of integer slots used by a match's backtracking stack.

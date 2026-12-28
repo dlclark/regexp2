@@ -81,6 +81,7 @@ const (
 	ErrCaptureGroupOutOfRange     = "capture group number out of range"
 	ErrUnexpectedParen            = "unexpected )"
 	ErrMissingParen               = "missing closing )"
+	ErrNestingDepthExceeded       = "maximum nesting depth of %d exceeded"
 	ErrMissingBrace               = "missing closing }"
 	ErrInvalidRepeatOp            = "invalid nested repetition operator"
 	ErrMissingRepeatArgument      = "missing argument to repetition operator"
@@ -151,9 +152,11 @@ type parser struct {
 	capnumlist  []int
 	capnamelist []string
 
-	options         RegexOptions
-	optionsStack    []RegexOptions
-	ignoreNextParen bool
+	options           RegexOptions
+	optionsStack      []RegexOptions
+	maxNestingDepth   int
+	ignoreNextParen   bool
+	deferNestingCheck bool
 
 	keepNestedLoops bool // see nestedloop.go
 	hasExtension    bool // the pattern uses something that the target engine doesn't support
@@ -168,6 +171,9 @@ type ParseOptions struct {
 	RegexOptions         RegexOptions
 	MaintainCaptureOrder bool
 	CodeGen              bool
+	// MaxNestingDepth limits group nesting and character class subtraction
+	// nesting independently. Nonpositive values select DefaultMaxNestingDepth.
+	MaxNestingDepth int
 }
 
 const (
@@ -175,10 +181,17 @@ const (
 	maxValueMod10     = math.MaxInt32 % 10
 )
 
-// Parse converts a regex string into a parse tree
+// DefaultMaxNestingDepth bounds recursive processing of groups and character class subtractions.
+const DefaultMaxNestingDepth = 10_000
+
+// Parse converts a regex string into a parse tree.
 func Parse(re string, op ParseOptions) (*RegexTree, error) {
+	if op.MaxNestingDepth <= 0 {
+		op.MaxNestingDepth = DefaultMaxNestingDepth
+	}
 	p := parser{
 		options:              op.RegexOptions,
+		maxNestingDepth:      op.MaxNestingDepth,
 		caps:                 make(map[int]int),
 		maintainCaptureOrder: op.MaintainCaptureOrder || (op.RegexOptions&ECMAScript) != 0,
 	}
@@ -526,7 +539,20 @@ func (p *parser) countCaptures() error {
 			}
 
 		case '[':
-			_, _ = p.scanCharSet(false, true)
+			wasDeferred := p.deferNestingCheck
+			if err := p.skipCharSet(); err != nil {
+				return err
+			}
+			// In [a-[]()]] the capture scan historically resumed after the
+			// literal ]. Revisit just this class to keep capture numbering.
+			// Its remaining text can change prescan options, so only the
+			// full parse can reliably check nesting from here on.
+			if !wasDeferred && p.deferNestingCheck {
+				p.textto(pos + 1)
+				if err := p.skipCharSet(); err != nil {
+					return err
+				}
+			}
 
 		case ')':
 			if !p.emptyOptionsStack() {
@@ -534,6 +560,11 @@ func (p *parser) countCaptures() error {
 			}
 
 		case '(':
+			// The prescan also pushes options for references like (?(1)...)
+			// and (?P=name). Only the full parse can resolve a named condition.
+			isCondition := p.ignoreNextParen
+			p.ignoreNextParen = false
+			mayBeRef := p.isPythonNamedBackref() || (isCondition && p.mayBeConditionalReference())
 			if p.charsRight() >= 2 && p.rightChar(1) == '#' && p.rightChar(0) == '?' {
 				p.moveLeft()
 				_ = p.scanBlank()
@@ -601,21 +632,19 @@ func (p *parser) countCaptures() error {
 								// alternation construct: (?(foo)yes|no)
 								// ignore the next paren so we don't capture the condition
 								p.ignoreNextParen = true
-
-								// break from here so we don't reset ignoreNextParen
-								continue
 							}
 						}
 					}
 				} else {
-					if !p.useOptionN() && !p.ignoreNextParen {
+					if !p.useOptionN() && !isCondition {
 						p.noteCaptureSlot(p.consumeAutocap(), pos)
 					}
 				}
 			}
 
-			p.ignoreNextParen = false
-
+			if len(p.optionsStack) > p.maxNestingDepth && !mayBeRef && !p.deferNestingCheck {
+				return p.getErr(ErrNestingDepthExceeded, p.maxNestingDepth)
+			}
 		}
 	}
 
@@ -722,7 +751,7 @@ func (p *parser) scanRegex() (*RegexNode, error) {
 			goto ContinueOuterScan
 
 		case '[':
-			cc, err := p.scanCharSet(p.useOptionI(), false)
+			cc, err := p.scanCharSet(p.useOptionI(), false, 0)
 			if err != nil {
 				return nil, err
 			}
@@ -735,7 +764,7 @@ func (p *parser) scanRegex() (*RegexNode, error) {
 			p.checkExtension(p.unit)
 
 		case '(':
-			if p.useRE2() && p.charsRight() >= 3 && p.rightChar(0) == '?' && p.rightChar(1) == 'P' && p.rightChar(2) == '=' {
+			if p.isPythonNamedBackref() {
 				n, err := p.scanPythonNamedBackref()
 				if err != nil {
 					return nil, err
@@ -751,6 +780,11 @@ func (p *parser) scanRegex() (*RegexNode, error) {
 			} else if grouper == nil {
 				p.popKeepOptions()
 			} else {
+				// Only real groups leave an entry on the options stack.
+				// Bound the tree before any recursive reductions or analysis.
+				if len(p.optionsStack) > p.maxNestingDepth {
+					return nil, p.getErr(ErrNestingDepthExceeded, p.maxNestingDepth)
+				}
 				if p.duplicateNames && grouper.T == NtCapture {
 					name := p.capnamelist[grouper.M]
 					if name != "" {
@@ -1140,6 +1174,26 @@ func (p *parser) isGroupNameStartChar(ch rune) bool {
 		return IsECMAIdentifierStartChar(ch) || ch == '\\'
 	}
 	return IsWordChar(ch)
+}
+
+func (p *parser) isPythonNamedBackref() bool {
+	return p.useRE2() && p.charsRight() >= 3 && p.rightChar(0) == '?' && p.rightChar(1) == 'P' && p.rightChar(2) == '='
+}
+
+// A conditional can refer to a capture declared later in the pattern.
+// Check the syntax here and leave name resolution to scanGroupOpen.
+func (p *parser) mayBeConditionalReference() bool {
+	if p.charsRight() == 0 || !IsWordChar(p.rightChar(0)) {
+		return false
+	}
+	pos := p.textpos()
+	defer p.textto(pos)
+	if ch := p.rightChar(0); ch >= '0' && ch <= '9' {
+		_, _ = p.scanDecimal()
+	} else {
+		_, _ = p.scanCapname()
+	}
+	return p.charsRight() > 0 && p.rightChar(0) == ')'
 }
 
 func (p *parser) scanPythonNamedBackref() (*RegexNode, error) {
@@ -2040,8 +2094,21 @@ func (p *parser) scanCapname() (string, error) {
 	return p.scanWord(), nil
 }
 
+// The capture prescan defers syntax errors other than nesting to the full parse.
+func (p *parser) skipCharSet() error {
+	_, err := p.scanCharSet(false, true, 0)
+	if e, ok := err.(*Error); ok && e.Code == ErrNestingDepthExceeded {
+		return err
+	}
+	return nil
+}
+
 // Scans contents of [] (not including []'s), and converts to a set.
-func (p *parser) scanCharSet(caseInsensitive, scanOnly bool) (*CharSet, error) {
+func (p *parser) scanCharSet(caseInsensitive, scanOnly bool, depth int) (*CharSet, error) {
+StartClass:
+	if depth > p.maxNestingDepth && !(scanOnly && p.deferNestingCheck) {
+		return nil, p.getErr(ErrNestingDepthExceeded, p.maxNestingDepth)
+	}
 	var ch rune
 	chPrev := '\x00'
 	var classPrev rune // ECMAScript range's left class escape, or zero for a character.
@@ -2098,6 +2165,9 @@ func (p *parser) scanCharSet(caseInsensitive, scanOnly bool) (*CharSet, error) {
 			if fTranslatedChar {
 				// A quoted closing bracket is an ordinary class member.
 			} else if !firstChar {
+				if scanOnly && depth > 0 {
+					goto EndSubtraction
+				}
 				closed = true
 				break
 			} else if p.useOptionE() {
@@ -2106,6 +2176,10 @@ func (p *parser) scanCharSet(caseInsensitive, scanOnly bool) (*CharSet, error) {
 				}
 				closed = true
 				break
+			} else if scanOnly && depth > 0 && p.charsRight() > 0 && p.rightChar(0) != ']' {
+				// A lone literal ] leaves only closing brackets, which
+				// cannot affect capture numbering or group depth.
+				p.deferNestingCheck = true
 			}
 
 		} else if ch == '\\' && !fTranslatedChar && p.charsRight() > 0 {
@@ -2154,6 +2228,9 @@ func (p *parser) scanCharSet(caseInsensitive, scanOnly bool) (*CharSet, error) {
 					p.addProperty(cc, prop, (ch != 'p') != negate, caseInsensitive)
 				} else {
 					if _, _, err := p.parseProperty(); err != nil {
+						if depth > 0 {
+							goto EndSubtraction
+						}
 						return nil, err
 					}
 				}
@@ -2182,6 +2259,9 @@ func (p *parser) scanCharSet(caseInsensitive, scanOnly bool) (*CharSet, error) {
 				var err error
 				ch, err = p.scanCharEscape(true) // non-literal character
 				if err != nil {
+					if scanOnly && depth > 0 {
+						goto EndSubtraction
+					}
 					return nil, err
 				}
 				fTranslatedChar = true
@@ -2237,7 +2317,13 @@ func (p *parser) scanCharSet(caseInsensitive, scanOnly bool) (*CharSet, error) {
 
 		if inRange {
 			inRange = false
-			if !scanOnly {
+			subtract := ch == '[' && !fTranslatedChar && !firstChar && !p.useOptionE() && !p.isRE2NamedClass(0)
+			if scanOnly {
+				if subtract && !p.deferNestingCheck {
+					depth++
+					goto StartClass
+				}
+			} else {
 				if classPrev != 0 || classEscape != 0 {
 					// Annex B's CharacterRangeOrUnion consumes both endpoints,
 					// even when a class escape turns the range into a union.
@@ -2254,12 +2340,12 @@ func (p *parser) scanCharSet(caseInsensitive, scanOnly bool) (*CharSet, error) {
 						cc.addChar(ch)
 					}
 					cc.addChar('-')
-				} else if ch == '[' && !fTranslatedChar && !firstChar && !p.useOptionE() && !p.isRE2NamedClass(0) {
+				} else if subtract {
 					// We thought we were in a range, but we're actually starting a subtraction.
 					// In that case, we'll add chPrev to our char class, skip the opening [, and
 					// scan the new character class recursively.
 					cc.addChar(chPrev)
-					sub, err := p.scanCharSet(caseInsensitive, false)
+					sub, err := p.scanCharSet(caseInsensitive, false, depth+1)
 					if err != nil {
 						return nil, err
 					}
@@ -2287,7 +2373,7 @@ func (p *parser) scanCharSet(caseInsensitive, scanOnly bool) (*CharSet, error) {
 			// only when a subtraction follows a range, like [a-z-[b]]
 			if !scanOnly {
 				p.moveRight(1)
-				sub, err := p.scanCharSet(caseInsensitive, false)
+				sub, err := p.scanCharSet(caseInsensitive, false, depth+1)
 				if err != nil {
 					return nil, err
 				}
@@ -2298,13 +2384,22 @@ func (p *parser) scanCharSet(caseInsensitive, scanOnly bool) (*CharSet, error) {
 				}
 			} else {
 				p.moveRight(1)
-				_, _ = p.scanCharSet(caseInsensitive, true)
+				depth++
+				goto StartClass
 			}
 		} else {
 			if !scanOnly && classEscape == 0 {
 				cc.addRange(ch, ch)
 			}
 		}
+		continue
+
+	EndSubtraction:
+		// Subtraction comes last, so the prescan can resume the enclosing
+		// class without a recursive call. As before, a malformed escape
+		// ends the inner scan and the full parse handles any syntax error.
+		depth--
+		inRange = false
 	}
 
 	if !closed {

@@ -14,6 +14,144 @@ import (
 	"github.com/dlclark/regexp2/v2/syntax"
 )
 
+func TestCompileDeepCaptures(t *testing.T) {
+	// Each group also has a suffix, so the captures can't just be skipped
+	// together. A search must not assume the suffix starts at offset zero.
+	const depth = 5000
+	re, err := Compile(strings.Repeat("(", depth)+"[^a]"+strings.Repeat(")b", depth), OptionMaxNestingDepth(depth))
+	if err != nil {
+		t.Fatal(err)
+	}
+	suffix := strings.Repeat("b", depth)
+	m, err := re.FindStringMatch("ac" + suffix)
+	if err != nil || m == nil || m.RuneIndex != 1 || m.RuneLength != depth+1 {
+		t.Fatalf("expected a match at 1 of length %d, got %v, %v", depth+1, m, err)
+	}
+	if g := m.GroupByNumber(depth); g == nil || g.String() != "c" {
+		t.Fatalf("expected innermost capture c, got %v", g)
+	}
+	if ok, err := re.MatchString("a" + suffix); err != nil || ok {
+		t.Fatalf("expected a miss, got %v, %v", ok, err)
+	}
+
+	// A missing required character rules out a match before the nested
+	// loops would exhaust the matcher's backtracking stack.
+	re, err = Compile(strings.Repeat("(", depth)+"[^ab]z"+strings.Repeat(")+?", depth)+"b",
+		OptionMaxBacktrackingStackSize(4000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, err := re.FindStringMatch("ccc"); err != nil || m != nil {
+		t.Fatalf("expected a miss, got %v, %v", m, err)
+	}
+}
+
+func TestCompileDeepCommonPrefixes(t *testing.T) {
+	// Each shared prefix alternates between literal text and a wildcard.
+	// Factoring all of them leaves a backtracking point at every branch,
+	// even though the pattern has only one group.
+	const longest = 300
+	branches := make([]string, 32)
+	for i := range branches {
+		branches[i] = strings.Repeat("a.", longest-i) + "z."
+	}
+	re := MustCompile("^("+strings.Join(branches, "|")+")$",
+		OptionMaxNestingDepth(1), OptionMaxBacktrackingStackSize(300))
+	input := strings.Repeat("ab", longest) + "zy"
+	m, err := re.FindStringMatch(input)
+	if err != nil || m == nil {
+		t.Fatalf("expected a match, got %v, %v", m, err)
+	}
+	if g := m.GroupByNumber(1); g == nil || g.String() != input {
+		t.Fatalf("expected the entire input in group 1, got %v", g)
+	}
+	if ok, err := re.MatchString(input + "y"); err != nil || ok {
+		t.Fatalf("expected a miss, got %v, %v", ok, err)
+	}
+}
+
+func TestCompileNestingLimit(t *testing.T) {
+	for _, limit := range []int{2, syntax.DefaultMaxNestingDepth} {
+		var opts []CompileOption
+		if limit != syntax.DefaultMaxNestingDepth {
+			opts = append(opts, OptionMaxNestingDepth(limit))
+		}
+		for _, tc := range []struct{ open, inner, close string }{
+			{"(", "a", ")"},
+			{"[a-", "[b]", "]"},
+			{"[a-z-", "[b]", "]"},
+		} {
+			pattern := strings.Repeat(tc.open, limit) + tc.inner + strings.Repeat(tc.close, limit)
+			if _, err := Compile(pattern, opts...); err != nil {
+				t.Errorf("%q at depth %d: %v", tc.open, limit, err)
+			}
+			_, err := Compile(tc.open+pattern+tc.close, opts...)
+			var parseErr *syntax.Error
+			if !errors.As(err, &parseErr) || parseErr.Code != syntax.ErrNestingDepthExceeded {
+				t.Errorf("%q at depth %d returned %v, want a nesting error", tc.open, limit+1, err)
+			}
+		}
+	}
+}
+
+func TestCompileNestingPrescan(t *testing.T) {
+	// Stop at the depth limit before scanning the out-of-range capture number.
+	for _, pattern := range []string{`((a))`, `(?(a.)b|c)`, `[a-[b-[c]]]`, `[a-z-[b-c-[d]]]`, `[z-[]]]((a))`} {
+		_, err := Compile(pattern+`(?<2147483648>b)`, OptionMaxNestingDepth(1))
+		var parseErr *syntax.Error
+		if !errors.As(err, &parseErr) || parseErr.Code != syntax.ErrNestingDepthExceeded {
+			t.Errorf("expected a nesting error for %q, got %v", pattern, err)
+		}
+	}
+
+	// Option changes and references at the limit do not open more groups.
+	for _, pattern := range []string{`(a(?i)b)`, `(a)(?(1)b|c)`, `(?(x)a|b)(?<x>c)`, `(?P<x>a)((?P=x))`} {
+		if _, err := Compile(pattern, RE2, OptionMaxNestingDepth(1)); err != nil {
+			t.Errorf("Compile(%q): %v", pattern, err)
+		}
+	}
+}
+
+func TestNestingLimitSubtractedClass(t *testing.T) {
+	// The subtracted class starts with a literal ] and includes parentheses.
+	// Keep the existing numbering of later named captures.
+	re, err := Compile(`([a-[]()]])(?<suffix>b)`, OptionMaxNestingDepth(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := re.FindStringMatch("ab")
+	if err != nil || m == nil || re.GroupNumberFromName("suffix") != 3 || m.GroupByName("suffix").String() != "b" {
+		t.Fatalf("expected suffix b in group 3, got %v, %v", m, err)
+	}
+}
+
+func TestNestingLimitSubtractedClassOptions(t *testing.T) {
+	// The literal (?-x) inside the subtraction doesn't turn off comments.
+	for _, comment := range []string{`((`, `[a-[b-[c]]]`, `[a-z-[a-z-[b]]]`, `[a-z-[\xZ(?<ghost>g)]]`} {
+		re, err := Compile(`(?x)[z-[](?-x)]]#`+comment, OptionMaxNestingDepth(1))
+		if err != nil {
+			t.Errorf("comment %q: %v", comment, err)
+			continue
+		}
+		if ok, err := re.MatchString("z"); err != nil || !ok {
+			t.Errorf("comment %q: expected a match, got %v, %v", comment, ok, err)
+		}
+		if ok, err := re.MatchString("a"); err != nil || ok {
+			t.Errorf("comment %q: expected a miss, got %v, %v", comment, ok, err)
+		}
+		if re.GroupNumberFromName("ghost") != -1 {
+			t.Errorf("comment %q introduced a named capture", comment)
+		}
+	}
+
+	// The same nesting outside the comment still exceeds the limit.
+	_, err := Compile(`(?x)[z-[](?-x)]]# comment`+"\n"+`[a-z-[a-z-[b]]]`, OptionMaxNestingDepth(1))
+	var parseErr *syntax.Error
+	if !errors.As(err, &parseErr) || parseErr.Code != syntax.ErrNestingDepthExceeded {
+		t.Fatalf("expected a nesting error after the comment, got %v", err)
+	}
+}
+
 func TestBacktrack_CatastrophicTimeout(t *testing.T) {
 	r, err := Compile("(.+)*\\?")
 	if err != nil {

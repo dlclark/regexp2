@@ -76,6 +76,8 @@ type Regexp struct {
 
 // Compile parses a regular expression and returns, if successful,
 // a Regexp object that can be used to match against text.
+// Patterns exceeding the nesting limit return a *syntax.Error with code
+// syntax.ErrNestingDepthExceeded. See OptionMaxNestingDepth.
 func Compile(expr string, options ...CompileOption) (*Regexp, error) {
 	c := newCompileConfig(options)
 	return compile(expr, c)
@@ -87,6 +89,7 @@ func compile(expr string, c compileConfig) (*Regexp, error) {
 		RegexOptions:         syntax.RegexOptions(c.regexOptions),
 		MaintainCaptureOrder: c.maintainCaptureOrder,
 		CodeGen:              c.codeGen,
+		MaxNestingDepth:      c.maxNestingDepth,
 	}
 	tree, err := syntax.Parse(expr, parseOptions)
 	if err != nil {

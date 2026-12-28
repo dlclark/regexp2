@@ -845,3 +845,17 @@ func BenchmarkLoops(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkCompileDeepCaptures(b *testing.B) {
+	for _, depth := range []int{10, 10000} {
+		b.Run(fmt.Sprint(depth), func(b *testing.B) {
+			pattern := strings.Repeat("(", depth) + strings.Repeat(")", depth)
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if _, err := Compile(pattern); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
