@@ -380,6 +380,8 @@ Without `Unicode`, escapes such as `\a`, `\e`, `\A`, `\G`, `\Z`, and `\z` match 
 
 Additionally a Unicode mode is provided which allows parsing of `\u{CodePoint}` syntax only when both `ECMAScript` and `Unicode` are provided. In that mode, adjacent four-hex high/low surrogate escapes, such as `\uD83D\uDE00`, form one code point in atoms, character classes, and ranges. Braced surrogate escapes and isolated surrogates remain separate.
 
+A surrogate such as `\uD83D` matches only the same surrogate, in every mode. Go strings can't hold surrogates, so such patterns are only useful with the methods that take runes, for example `MatchRunes` with a slice of UTF-16 code units. Earlier versions turned a repeated surrogate into U+FFFD, so `\uD83D{2}` matched `"\uFFFD\uFFFD"`. It no longer does.
+
 With `ECMAScript|Unicode`, property escapes use the exact names and aliases allowed by [ECMA-262](https://tc39.es/ecma262/multipage/text-processing.html#sec-runtime-semantics-unicodematchproperty-p):
 
 * General categories: `\p{Letter}`, `\p{Lu}`, `\p{General_Category=Lowercase_Letter}`, or `\p{gc=Ll}`.

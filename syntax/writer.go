@@ -678,7 +678,16 @@ func (w *writer) stringCode(str []rune) int {
 		return 0
 	}
 
-	hash := string(str)
+	var hash string
+	if slices.ContainsFunc(str, isSurrogate) {
+		buf := &bytes.Buffer{}
+		for _, ch := range str {
+			writeRune(buf, ch)
+		}
+		hash = buf.String()
+	} else {
+		hash = string(str)
+	}
 	i, ok := w.stringhash[hash]
 	if !ok {
 		i = len(w.stringhash)

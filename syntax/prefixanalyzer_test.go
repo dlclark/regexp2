@@ -214,6 +214,34 @@ func TestFindPrefix(t *testing.T) {
 	}
 }
 
+// Prefixes stop at a surrogate. A right-to-left search starts at the other end,
+// so it needs the text after the last surrogate.
+func TestFindPrefixSurrogates(t *testing.T) {
+	for _, s := range []struct {
+		p, ltr, rtl string
+	}{
+		{`ab\ud83d`, "ab", ""},
+		{`\ud83dab`, "", "ab"},
+		{`ab\ud83dcd`, "ab", "cd"},
+		{`ab\ud83dcd\ude00ef`, "ab", "ef"},
+		{`(ab\ud83dcd)`, "ab", "cd"},
+		{`ab\ue03dcd`, "ab\ue03dcd", "ab\ue03dcd"},
+	} {
+		for _, dir := range []struct {
+			opt  RegexOptions
+			want string
+		}{{0, s.ltr}, {RightToLeft, s.rtl}} {
+			tree, err := Parse(s.p, ParseOptions{RegexOptions: dir.opt})
+			if err != nil {
+				t.Fatalf("failed to parse %s: %v", s.p, err)
+			}
+			if got := findPrefix(tree.Root); got != dir.want {
+				t.Errorf("prefix of %s with options %d = %q, want %q", s.p, dir.opt, got, dir.want)
+			}
+		}
+	}
+}
+
 func TestFindPrefixes(t *testing.T) {
 	// case-sensitive
 	scenarios := []struct {

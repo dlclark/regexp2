@@ -246,6 +246,26 @@ func findPrefix(node *RegexNode) string {
 // tryFindPrefix stops copying a loop body once another copy would make the prefix longer than this.
 const maxLoopPrefixLength = 256
 
+// beforeSurrogate returns the part of str before its first surrogate. Prefixes
+// are kept as strings, which can't hold surrogates.
+func beforeSurrogate(str []rune) []rune {
+	if i := slices.IndexFunc(str, isSurrogate); i >= 0 {
+		return str[:i]
+	}
+	return str
+}
+
+// afterSurrogate returns the part of str after its last surrogate, which is what
+// a right-to-left search reaches first.
+func afterSurrogate(str []rune) []rune {
+	for i := len(str) - 1; i >= 0; i-- {
+		if isSurrogate(str[i]) {
+			return str[i+1:]
+		}
+	}
+	return str
+}
+
 // Processes the node, adding any prefix text to the builder.
 // Returns whether processing should continue with subsequent nodes.
 func tryFindPrefix(node *RegexNode, vsb *bytes.Buffer) bool {
@@ -311,17 +331,25 @@ func tryFindPrefix(node *RegexNode, vsb *bytes.Buffer) bool {
 
 	// One character
 	case NtOne:
+		if isSurrogate(node.Ch) {
+			return false
+		}
 		vsb.WriteRune(node.Ch)
 		return !rtl
 
 	// Multiple characters
 	case NtMulti:
-		vsb.WriteString(string(node.Str))
-		return !rtl
+		if rtl {
+			vsb.WriteString(string(afterSurrogate(node.Str)))
+			return false
+		}
+		str := beforeSurrogate(node.Str)
+		vsb.WriteString(string(str))
+		return len(str) == len(node.Str)
 
 	// Loop of one character
 	case NtOneloop /*NtOneloopatomic,*/, NtOnelazy:
-		if node.M <= 0 {
+		if node.M <= 0 || isSurrogate(node.Ch) {
 			return false
 		}
 		// arbitrary cut-off to avoid creating super long strings unnecessarily
@@ -510,6 +538,9 @@ func findPrefixesCore(node *RegexNode, res *[]*bytes.Buffer, ignoreCase bool) bo
 		// up to the min iteration limit. We can continue processing after them as well if they're repeaters such
 		// that their min and max are the same.
 		case NtOne, NtOneloop, NtOnelazy, NtOneloopatomic:
+			if isSurrogate(node.Ch) {
+				return false
+			}
 			if !ignoreCase || !participatesInCaseConversion(node.Ch) {
 				reps := maxPrefixLength
 				if node.T == NtOne {
@@ -533,14 +564,16 @@ func findPrefixesCore(node *RegexNode, res *[]*bytes.Buffer, ignoreCase bool) bo
 		// As with One above, this is only relevant for case-sensitive searches.
 		case NtMulti:
 			if !ignoreCase {
+				str := beforeSurrogate(node.Str)
 				for _, sb := range results {
-					sb.WriteString(string(node.Str))
+					sb.WriteString(string(str))
 				}
+				return len(str) == len(node.Str)
 			} else {
 				// If we're ignoring case, then only append up through characters that don't participate in case conversion.
 				// If there are any beyond that, we can't go further and need to stop with what we have.
 				for _, c := range node.Str {
-					if participatesInCaseConversion(c) {
+					if participatesInCaseConversion(c) || isSurrogate(c) {
 						return false
 					}
 
@@ -563,7 +596,7 @@ func findPrefixesCore(node *RegexNode, res *[]*bytes.Buffer, ignoreCase bool) bo
 
 			setChars := node.Set.GetSetChars(maxPrefixes)
 
-			if len(setChars) == 0 {
+			if len(setChars) == 0 || slices.ContainsFunc(setChars, isSurrogate) {
 				return false
 			}
 
