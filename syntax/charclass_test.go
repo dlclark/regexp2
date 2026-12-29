@@ -454,3 +454,26 @@ func BenchmarkAddCaseEquivalencesHelperWideRange(b *testing.B) {
 		c.addCaseEquivalences(0)
 	}
 }
+
+func TestRE2FoldedPropertyRoundTrip(t *testing.T) {
+	for _, pattern := range []string{`(?i)[\p{Ll}\d]`, `(?i)[\P{Greek}x]`} {
+		tree, err := Parse(pattern, ParseOptions{RegexOptions: RE2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		set := tree.Root.Children[0].Set
+		restored := NewCharSetRuntime(string(set.Hash()))
+		for r := rune(0); r < 0x3000; r++ {
+			if set.CharIn(r) != restored.CharIn(r) {
+				t.Fatalf("%s: restored set differs at %U", pattern, r)
+			}
+		}
+	}
+	tree, err := Parse(`(?i)\p{Ll}`, ParseOptions{RegexOptions: RE2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cats, _ := tree.Root.Children[0].Set.GetIfOnlyUnicodeCategories(); cats != nil {
+		t.Errorf("folded property reported as plain categories: %v", cats)
+	}
+}

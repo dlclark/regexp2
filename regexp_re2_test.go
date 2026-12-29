@@ -504,6 +504,80 @@ func TestRE2IgnoreCaseWordClassesMatchGo(t *testing.T) {
 	}
 }
 
+// With IgnoreCase, Go adds to a category or script only the runes that fold into
+// it, and \P is the complement of that. It does not merge \p{Ll}, \p{Lu} and
+// \p{Lt} into all cased letters, as .NET and the default mode do.
+func TestRE2IgnoreCasePropertiesMatchGo(t *testing.T) {
+	bodies := []string{
+		`\p{Lowercase_Letter}`, `\P{Uppercase_Letter}`, `\pL`, `\PL`, `\p{^Lu}`, `\P{^Lu}`,
+		`[\p{Ll}\d]`, `[^\p{Ll}\d]`, `[\P{Ll}a]`, `[^\P{Ll}a]`, `[\p{Ll}\P{Ll}]`, `[\p{Ll}\p{Lu}]`,
+		`[\p{Greek}\p{Lt}]`, `[\W\p{Lu}]`, `\p{Ll}|\p{Nd}`, `\p{Ll}|k`,
+	}
+	names := []string{"L", "Ll", "Lm", "Lo", "Lt", "Lu", "M", "Mn", "N", "Nl", "S", "So", "Common", "Greek", "Inherited", "Latin", "Cyrillic", "Han"}
+	for _, name := range names {
+		bodies = append(bodies, `\p{`+name+`}`, `\P{`+name+`}`, `[\p{`+name+`}]`, `[^\p{`+name+`}]`, `[^\P{`+name+`}]`)
+	}
+	// Every rune with a simple case folding or a cased category, and a sample
+	// of the rest.
+	var runes []rune
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if r >= 0xD800 && r <= 0xDFFF {
+			continue
+		}
+		if r < 0x80 || unicode.SimpleFold(r) != r || unicode.In(r, unicode.Ll, unicode.Lu, unicode.Lt) || r%1021 == 0 {
+			runes = append(runes, r)
+		}
+	}
+	for _, body := range bodies {
+		goRe := regexp.MustCompile(`(?i)^(?:` + body + `)$`)
+		re := MustCompile(`(?i)^(?:`+body+`)$`, RE2)
+		mismatches := 0
+		for _, r := range runes {
+			got, err := re.MatchString(string(r))
+			if err != nil {
+				t.Fatalf("%s: %v", body, err)
+			}
+			if want := goRe.MatchString(string(r)); got != want {
+				if mismatches++; mismatches <= 3 {
+					t.Errorf("%s on %U: got %v, want %v", body, r, got, want)
+				}
+			}
+		}
+	}
+}
+
+func TestIgnoreCasePropertiesByMode(t *testing.T) {
+	tests := []struct {
+		pattern, input string
+		re2, def       bool
+	}{
+		// U+2102 is an uppercase letter that has no lowercase form.
+		{`(?i)\p{Ll}`, "\u2102", false, true},
+		{`(?i)\P{Ll}`, "\u2102", true, false},
+		{`(?i)\p{Lu}`, "\u2102", true, true},
+		{`(?i)\p{Ll}`, "A", true, true},
+		{`(?i)\p{Lu}`, "a", true, true},
+		// U+0131 folds to nothing else, U+00B5 folds to U+03BC.
+		{`(?i)\p{Lu}`, "\u0131", false, true},
+		{`(?i)\p{Greek}`, "\u00b5", true, false},
+		{`\p{Ll}`, "A", false, false},
+		{`(?i:a)\p{Ll}`, "AB", false, false},
+		{`(?i)(?-i:\p{Ll})\p{Ll}`, "aB", true, true},
+		{`(?i)[\p{L}-[\p{Lu}]]`, "a", false, false},
+	}
+	for _, tt := range tests {
+		for _, mode := range []struct {
+			opt  RegexOptions
+			want bool
+		}{{RE2, tt.re2}, {None, tt.def}} {
+			got, err := MustCompile(tt.pattern, mode.opt).MatchString(tt.input)
+			if err != nil || got != mode.want {
+				t.Errorf("%s (options %v) on %q: got %v, %v; want %v", tt.pattern, mode.opt, tt.input, got, err, mode.want)
+			}
+		}
+	}
+}
+
 func TestRE2IgnoreCaseWordClassFolding(t *testing.T) {
 	const all = "IiKkSs\u017f\u212a\u0130\u0131"
 	tests := []struct {
