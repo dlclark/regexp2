@@ -28,6 +28,28 @@ func TestBasicSplit_IgnoreCase(t *testing.T) {
 	}
 }
 
+func TestSplitUnmatchedGroups(t *testing.T) {
+	// (x*) captures an empty string at the comma and does not participate
+	// at the semicolon. ECMA-262 (2025) §22.2.6.14 includes unmatched
+	// groups as undefined, which Split represents as "" in []string.
+	for _, tc := range []struct {
+		options RegexOptions
+		want    []string
+	}{
+		{None, []string{"a", "", "b", ";", "c"}},
+		{RE2, []string{"a", "b", "c"}},
+		{RightToLeft, []string{"a", "", "b", ";", "c"}},
+		{RE2 | RightToLeft, []string{"a", "b", "c"}},
+		{ECMAScript, []string{"a", "", "", "b", "", ";", "c"}},
+		{ECMAScript | RE2, []string{"a", "", "", "b", "", ";", "c"}},
+	} {
+		got, err := MustCompile(`,(x*)|(;)`, tc.options).Split("a,b;c", -1)
+		if err != nil || !slices.Equal(got, tc.want) {
+			t.Errorf("options %v: got %q, %v; want %q", tc.options, got, err, tc.want)
+		}
+	}
+}
+
 func TestSplitRightToLeftRegression(t *testing.T) {
 	for _, tt := range []struct {
 		pattern, input string

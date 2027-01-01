@@ -113,6 +113,18 @@ when you need capture histories or independently owned matches.
 
 The internals of `regexp2` always operate on `[]rune` so `RuneIndex` and `RuneLength` data in a `Match` always reference a position in `rune`s rather than `byte`s (even if the input was given as a string). `ByteRange()` provides UTF-8 byte offsets, matching the original string input for string APIs. It's advisable to use the provided `String()` methods when you do not need explicit offsets. `ByteRange()` lazily caches byte offsets on the shared match text, so the first call on captures from the same match is not safe to run concurrently with other `ByteRange()` calls on that match.
 
+### Splitting strings
+
+`Regexp.Split` returns the text between separator matches. The mode determines which captures it includes. For example, with the pattern `(,)|(;)`, the comma matches only the first group and the semicolon matches only the second.
+
+| Mode | Captures included per separator | Result of `Split("a,b;c", -1)` |
+| --- | --- | --- |
+| Default | The last capture of each participating group, even if empty | `["a", ",", "b", ";", "c"]` |
+| `RE2` | None, as in Go's [`regexp.Regexp.Split`](https://pkg.go.dev/regexp#Regexp.Split) | `["a", "b", "c"]` |
+| `ECMAScript` (even with `RE2`) | The last capture of each group, using `""` for JavaScript's `undefined` when a group did not participate | `["a", ",", "", "b", "", ";", "c"]` |
+
+Earlier versions returned one entry per capture group for each separator in every mode. If you use fixed indexes into the result, check them when upgrading. Count limits and zero-width separators still follow regexp2's rules in every mode.
+
 ## Compatibility and Unicode case folding
 
 `regexp2`'s behavior and compatibility goals are different depending on the mode.
@@ -271,7 +283,9 @@ For pooled buffer cache options, set `n` to `0` to disable pooling, or `-1` to a
 | conditionals `(?(expr)yes\|no)` | no | yes |
 
 ## RE2 compatibility mode
-The default mode uses .NET-style syntax and matching features subject to the [compatibility and case-folding policy](#compatibility-and-unicode-case-folding). The `RE2` option increases compatibility with Go's RE2-based `regexp` package. Using the `RE2` option when compiling a regexp will not take away any features, but will change the following behaviors:
+The default mode uses .NET-style syntax and matching features subject to the [compatibility and case-folding policy](#compatibility-and-unicode-case-folding). The `RE2` option increases compatibility with Go's RE2-based `regexp` package while retaining regexp2 extensions. Enabling `RE2` makes the following changes.
+
+* omit all captures from [`Regexp.Split` results](#splitting-strings) unless `ECMAScript` is also set
 * add support for named ascii character classes (e.g. `[[:foo:]]`)
 * read a hyphen before a named ascii character class as a character instead of the start of a .NET class subtraction (e.g. `[\w-[:space:]]` matches word characters, `-` and whitespace). Other subtractions still work (e.g. `[a-z-[aeiou]]` and `[\w-[[:digit:]]]`). After a single character the hyphen makes a range, as in Go, so `[a-[:word:]]` is an error.
 * add support for python-style capture groups (e.g. `(?P<name>re)`)

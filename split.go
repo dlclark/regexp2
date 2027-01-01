@@ -12,10 +12,10 @@ import (
 // If Count is 0, returns nil. If Count is 1, returns the original input.
 // The only expected error is a Timeout, if it's set.
 //
-// If capturing parentheses are used in the Regex expression, any captured
-// text is included in the resulting string array
-// For example, a pattern of "-" Split("a-b") will return ["a", "b"]
-// but a pattern with "(-)" Split ("a-b") will return ["a", "-", "b"]
+// By default, Split includes the last capture of each participating group
+// for each separator, even if the capture is empty. It skips unmatched groups.
+// With [RE2], Split omits all captures. With [ECMAScript], Split returns
+// one entry per group, using "" for unmatched groups, even if [RE2] is set.
 func (re *Regexp) Split(input string, count int) ([]string, error) {
 	if count < -1 {
 		return nil, errors.New("count too small")
@@ -54,6 +54,8 @@ func (re *Regexp) Split(input string, count int) ([]string, error) {
 	}
 	var retVal []string
 	matched := false
+	ecma := re.options&ECMAScript != 0
+	includeCaptures := ecma || re.options&RE2 == 0
 
 	origin := re.stringSearchOrigin(input, -1, d.runeStart)
 	m, err := runner.scan(d.runes, text, origin, d.runeStart, -1, scanCaptures, re.MatchTimeout)
@@ -69,15 +71,15 @@ func (re *Regexp) Split(input string, count int) ([]string, error) {
 		} else {
 			retVal = append(retVal, input[priorIndex:start])
 		}
-		// Preserve group order and empty strings for unmatched groups without
-		// allocating Group objects or their capture histories.
-		for group := 1; group < len(m.matchcount); group++ {
-			value := ""
-			if m.matchcount[group] > 0 {
-				capture := newCapture(text, m.matchIndex(group), m.matchLength(group))
-				value = capture.String()
+		if includeCaptures {
+			for group := 1; group < len(m.matchcount); group++ {
+				if m.matchcount[group] > 0 {
+					capture := newCapture(text, m.matchIndex(group), m.matchLength(group))
+					retVal = append(retVal, capture.String())
+				} else if ecma {
+					retVal = append(retVal, "")
+				}
 			}
-			retVal = append(retVal, value)
 		}
 		priorIndex = end
 		if re.RightToLeft() {
