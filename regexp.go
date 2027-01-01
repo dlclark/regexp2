@@ -42,9 +42,10 @@ type Regexp struct {
 	MatchTimeout time.Duration
 
 	// read-only after Compile
-	pattern string       // as passed to Compile
-	options RegexOptions // options
-	debug   bool
+	pattern       string // as passed to Compile
+	unmarshalable bool
+	options       RegexOptions // options
+	debug         bool
 
 	caps                  map[int]int      // public group number -> dense capture slot
 	capnames              map[string]int   // capture group name -> first public group number
@@ -83,6 +84,13 @@ func Compile(expr string, options ...CompileOption) (*Regexp, error) {
 	return compile(expr, c)
 }
 
+// CompileRunes parses a regular expression provided as a slice of runes and returns,
+// if successful, a Regexp object that can be used to match against text.
+func CompileRunes(pattern []rune, options ...CompileOption) (*Regexp, error) {
+	c := newCompileConfig(options)
+	return compileRunes(pattern, c)
+}
+
 func compile(expr string, c compileConfig) (*Regexp, error) {
 	// parse it
 	parseOptions := syntax.ParseOptions{
@@ -95,7 +103,42 @@ func compile(expr string, c compileConfig) (*Regexp, error) {
 	if err != nil {
 		return nil, err
 	}
+	return compileTree(expr, tree, c)
+}
 
+func compileRunes(pattern []rune, c compileConfig) (*Regexp, error) {
+	// parse it
+	parseOptions := syntax.ParseOptions{
+		RegexOptions:         syntax.RegexOptions(c.regexOptions),
+		MaintainCaptureOrder: c.maintainCaptureOrder,
+		CodeGen:              c.codeGen,
+		MaxNestingDepth:      c.maxNestingDepth,
+	}
+	tree, err := syntax.ParseRunes(pattern, parseOptions)
+	if err != nil {
+		return nil, err
+	}
+	validUTF8 := validUTF8Runes(pattern)
+	re, err := compileTree(string(pattern), tree, c)
+	if err != nil {
+		return nil, err
+	}
+	if !validUTF8 {
+		re.unmarshalable = true
+	}
+	return re, nil
+}
+
+func validUTF8Runes(pattern []rune) bool {
+	for _, r := range pattern {
+		if !utf8.ValidRune(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func compileTree(pattern string, tree *syntax.RegexTree, c compileConfig) (*Regexp, error) {
 	if c.debug {
 		log.Print(tree.Dump())
 	}
@@ -114,7 +157,7 @@ func compile(expr string, c compileConfig) (*Regexp, error) {
 
 	// return it
 	re := &Regexp{
-		pattern:       expr,
+		pattern:       pattern,
 		options:       c.regexOptions,
 		debug:         c.debug,
 		caps:          code.Caps,
@@ -166,6 +209,26 @@ func MustCompile(str string, options ...CompileOption) *Regexp {
 	regexp, err := compile(str, c)
 	if err != nil {
 		panic(`regexp2: Compile(` + quote(str) + `): ` + err.Error())
+	}
+	return regexp
+}
+
+// MustCompileRunes is like CompileRunes but panics if the expression cannot be parsed.
+// It simplifies safe initialization of global variables holding compiled regular
+// expressions.
+func MustCompileRunes(pattern []rune, options ...CompileOption) *Regexp {
+	c := newCompileConfig(options)
+
+	// lookup if we have a pre-built state machine for this pattern and options
+	if validUTF8Runes(pattern) {
+		if regexp := getEngineRegexp(string(pattern), c); regexp != nil {
+			return regexp
+		}
+	}
+
+	regexp, err := compileRunes(pattern, c)
+	if err != nil {
+		panic(`regexp2: CompileRunes(` + quote(string(pattern)) + `): ` + err.Error())
 	}
 	return regexp
 }
@@ -644,6 +707,9 @@ func (re *Regexp) GroupNumberFromName(name string) int {
 // MarshalText implements [encoding.TextMarshaler]. The output
 // matches that of calling the [Regexp.String] method.
 func (re *Regexp) MarshalText() ([]byte, error) {
+	if re.unmarshalable || !utf8.ValidString(re.pattern) {
+		return nil, errors.New("regexp2: pattern cannot be marshaled to text because it contains invalid UTF-8")
+	}
 	return []byte(re.String()), nil
 }
 
