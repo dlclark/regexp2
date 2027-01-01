@@ -193,7 +193,7 @@ func Parse(re string, op ParseOptions) (*RegexTree, error) {
 		options:              op.RegexOptions,
 		maxNestingDepth:      op.MaxNestingDepth,
 		caps:                 make(map[int]int),
-		maintainCaptureOrder: op.MaintainCaptureOrder || (op.RegexOptions&ECMAScript) != 0,
+		maintainCaptureOrder: op.MaintainCaptureOrder || op.RegexOptions&(ECMAScript|RE2) != 0,
 	}
 	p.setPattern(re)
 
@@ -494,7 +494,12 @@ func (p *parser) assignOrderedNameSlots() {
 			continue
 		}
 		if p.capnamelist[i] == "" {
-			p.capnamelist[i] = strconv.Itoa(slot)
+			// A named group may literally be named after this slot
+			// number (for example (?<2>a)(b) in RE2 mode); leave the
+			// unnamed group nameless rather than duplicating it.
+			if owner, taken := p.capnames[strconv.Itoa(slot)]; !taken || owner == slot {
+				p.capnamelist[i] = strconv.Itoa(slot)
+			}
 		}
 		if _, ok := p.capnames[p.capnamelist[i]]; !ok {
 			p.capnames[p.capnamelist[i]] = slot
@@ -580,19 +585,13 @@ func (p *parser) countCaptures() error {
 						p.moveRight(1)
 						ch = p.rightChar(0)
 
-						if ch != '0' && p.isGroupNameStartChar(ch) {
-							if ch >= '1' && ch <= '9' && !p.useOptionE() {
+						if (ch != '0' || p.maintainCaptureOrder) && p.isGroupNameStartChar(ch) {
+							if ch >= '0' && ch <= '9' && !p.useOptionE() && !p.maintainCaptureOrder {
 								dec, err := p.scanDecimal()
 								if err != nil {
 									return err
 								}
-								if p.maintainCaptureOrder {
-									if err = p.noteCaptureName(strconv.Itoa(dec), pos); err != nil {
-										return err
-									}
-								} else {
-									p.noteCaptureSlot(dec, pos)
-								}
+								p.noteCaptureSlot(dec, pos)
 							} else {
 								capname, err := p.scanCapname()
 								if err != nil {
@@ -1297,7 +1296,21 @@ func (p *parser) scanGroupOpen() (*RegexNode, error) {
 
 				// grab part before -
 
-				if ch >= '0' && ch <= '9' && !p.useOptionE() {
+				if ch >= '0' && ch <= '9' && !p.useOptionE() && p.maintainCaptureOrder {
+					// In pattern-order modes a numeric group name is an
+					// ordinary name, as in Go's regexp, not an explicit
+					// .NET capture slot.
+					capname, err := p.scanCapname()
+					if err != nil {
+						return nil, err
+					}
+					if p.isCaptureName(capname) {
+						capnum = p.captureSlotFromName(capname)
+					}
+					if p.charsRight() > 0 && p.rightChar(0) != close && p.rightChar(0) != '-' {
+						return nil, p.getErr(ErrInvalidGroupName)
+					}
+				} else if ch >= '0' && ch <= '9' && !p.useOptionE() {
 					if capnum, err = p.scanDecimal(); err != nil {
 						return nil, err
 					}
@@ -1360,7 +1373,9 @@ func (p *parser) scanGroupOpen() (*RegexNode, error) {
 							return nil, err
 						}
 
-						if !p.isCaptureSlot(uncapnum) {
+						if p.maintainCaptureOrder && p.isCaptureName(strconv.Itoa(uncapnum)) {
+							uncapnum = p.captureSlotFromName(strconv.Itoa(uncapnum))
+						} else if !p.isCaptureSlot(uncapnum) {
 							return nil, p.getErr(ErrUndefinedBackRef, uncapnum)
 						}
 
