@@ -41,12 +41,16 @@ type charCategory struct {
 	Category
 	set   *CharSet
 	table *unicode.RangeTable
+	fold  *unicode.RangeTable // runes outside table that fold into it, or nil
 }
 
 func newCharCategory(category Category) charCategory {
 	ct := charCategory{Category: category}
 	if strings.HasPrefix(category.Cat, ecmaPropertyPrefix) {
 		ct.set = ecmaPropertySet(category.Cat)
+	} else if name, ok := strings.CutPrefix(category.Cat, foldedPropertyPrefix); ok {
+		ct.table, _ = lookupUnicodeCategory(name)
+		ct.fold = foldTable(name)
 	} else if category.Cat != WordCategoryText && category.Cat != SpaceCategoryText {
 		ct.table, _ = lookupUnicodeCategory(category.Cat)
 	}
@@ -446,7 +450,7 @@ func (c *CharSet) charInCategories(ch rune) bool {
 		case ct.Cat == WordCategoryText:
 			inCategory = IsWordChar(ch)
 		default:
-			inCategory = unicode.Is(ct.table, ch)
+			inCategory = unicode.Is(ct.table, ch) || ct.fold != nil && unicode.Is(ct.fold, ch)
 		}
 		if inCategory != ct.Negate {
 			return true
@@ -463,6 +467,7 @@ func (c Category) String() string {
 		}
 		return escape + flags[2:] + "}"
 	}
+	c.Cat = strings.TrimPrefix(c.Cat, foldedPropertyPrefix)
 	switch c.Cat {
 	case SpaceCategoryText:
 		if c.Negate {
@@ -814,6 +819,34 @@ func (c *CharSet) addCategory(categoryName string, negate, caseInsensitive bool)
 		categoryName = "LC"
 	}
 	c.addCategories(Category{Cat: categoryName, Negate: negate})
+}
+
+// The prefix cannot occur in a parsed property name. It marks a category or
+// script that includes the runes that fold into it, and lets generated runners
+// restore the same set.
+const foldedPropertyPrefix = "\x00fold:"
+
+// foldTable returns the runes outside a Unicode category or script that fold
+// into it, or nil if there are none.
+func foldTable(name string) *unicode.RangeTable {
+	if table := unicode.FoldCategory[name]; table != nil {
+		return table
+	}
+	return unicode.FoldScript[name]
+}
+
+// addRE2FoldedCategory adds a category or script with IgnoreCase in RE2 mode.
+// Like Go's regexp, it folds the positive class and then complements it for \P.
+func (c *CharSet) addRE2FoldedCategory(name string, negate bool) {
+	canonical := name
+	if category, ok := unicode.CategoryAliases[name]; ok {
+		canonical = category
+	}
+	if foldTable(canonical) == nil {
+		c.addCategory(name, negate, false)
+		return
+	}
+	c.addCategories(Category{Cat: foldedPropertyPrefix + canonical, Negate: negate})
 }
 
 // minFold and maxFold bound the runes that participate in any Unicode simple
@@ -1715,7 +1748,7 @@ func (c *CharSet) GetIfOnlyUnicodeCategories() (cats []Category, negate bool) {
 		return nil, false
 	}
 	for _, cat := range c.categories {
-		if neg != cat.Negate || cat.Cat == SpaceCategoryText || cat.Cat == WordCategoryText || cat.set != nil {
+		if neg != cat.Negate || cat.Cat == SpaceCategoryText || cat.Cat == WordCategoryText || cat.set != nil || cat.fold != nil {
 			return nil, false
 		}
 	}

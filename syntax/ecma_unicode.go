@@ -99,6 +99,10 @@ func canonicalECMAProperty(name string) (string, bool) {
 
 func (p *parser) addProperty(cc *CharSet, property string, negate, ignoreCase bool) {
 	if !p.useOptionE() || !p.useOptionU() {
+		if ignoreCase && p.useRE2() && !p.useOptionE() {
+			cc.addRE2FoldedCategory(property, negate)
+			return
+		}
 		cc.addCategory(property, negate, ignoreCase)
 		return
 	}
