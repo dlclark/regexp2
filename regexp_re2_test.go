@@ -869,3 +869,25 @@ func TestUnicodeClassNegationAndAny(t *testing.T) {
 		t.Error("ECMAScript should not accept a negated property name")
 	}
 }
+
+// Properties that need a value have no character table of their own.
+func TestUnicodePropertyWithoutValueIsRejected(t *testing.T) {
+	for _, name := range []string{
+		"Sentence_Break", "sb", "Word_Break", "wb", "Grapheme_Cluster_Break", "gcb",
+		"Indic_Conjunct_Break", "incb",
+	} {
+		for _, pattern := range []string{`\p{` + name + `}`, `\P{` + name + `}`, `[a\p{` + name + `}]`} {
+			for _, options := range []RegexOptions{None, RE2, RightToLeft} {
+				if _, err := Compile(pattern, options); err == nil {
+					t.Errorf("%q options %v should not compile", pattern, options)
+				}
+			}
+		}
+	}
+
+	for _, pattern := range []string{`\p{sb=Lower}`, `\p{Word_Break=Numeric}`, `\p{emoji}`, `\p{math}`} {
+		if _, err := Compile(pattern, None); err != nil {
+			t.Errorf("%q: %v", pattern, err)
+		}
+	}
+}
