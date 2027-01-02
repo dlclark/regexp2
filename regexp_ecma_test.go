@@ -2082,3 +2082,76 @@ func TestECMAScriptUnicodeRejectsLoneBrackets(t *testing.T) {
 		})
 	}
 }
+
+// ECMA-262 §22.2.1 RegExpIdentifierStart / RegExpIdentifierPart follow UAX #31
+// ID_Start / ID_Continue, which subtract Pattern_Syntax and Pattern_White_Space.
+// U+2E2F (VERTICAL TILDE) has General_Category=Lm and is in Pattern_Syntax, so
+// it must be rejected in group names (both literal and via \u escapes).
+func TestECMAGroupNamePatternSyntax(t *testing.T) {
+	invalidPatterns := []string{
+		"(?<\u2e2f>a)",
+		"(?<a\u2e2f>a)",
+		`(?<\u2e2f>a)`,
+		`(?<a\u2e2f>a)`,
+		`(?<\u{2e2f}>a)`,
+		`(?<a\u{2e2f}>a)`,
+		"(?<a>a)\\k<\u2e2f>",
+	}
+	for _, opts := range []RegexOptions{ECMAScript, ECMAScript | Unicode} {
+		for _, pattern := range invalidPatterns {
+			t.Run(fmt.Sprintf("invalid/%#x/%s", opts, pattern), func(t *testing.T) {
+				if _, err := Compile(pattern, opts); err == nil {
+					t.Fatalf("Compile(%q, %#x) succeeded, want error", pattern, opts)
+				}
+			})
+		}
+	}
+
+	// Non-ECMAScript default mode continues to accept U+2E2F (General_Category=Lm)
+	// as a word character in group names for backward compatibility.
+	t.Run("default-mode", func(t *testing.T) {
+		re, err := Compile("^(?<\u2e2f>a)$", None)
+		if err != nil {
+			t.Fatalf("Compile default mode failed: %v", err)
+		}
+		m, err := re.FindStringMatch("a")
+		if err != nil || m == nil || m.GroupByName("\u2e2f").String() != "a" {
+			t.Fatalf("default mode match failed: m=%v, err=%v", m, err)
+		}
+	})
+
+	// Nearby valid ID_Start / ID_Continue characters (including '$' which is in
+	// Pattern_Syntax, Lm outside Pattern_Syntax, Other_ID_Start, Other_ID_Continue,
+	// ZWNJ, and Mn) stay valid.
+	validCases := []struct {
+		pattern   string
+		groupName string
+		input     string
+	}{
+		{"(?<$>a)\\k<$>", "$", "aa"},
+		{"(?<a$>a)\\k<a$>", "a$", "aa"},
+		{"(?<\u02b0>a)\\k<\u02b0>", "\u02b0", "aa"},
+		{"(?<\u2118>a)\\k<\u2118>", "\u2118", "aa"},
+		{"(?<a\u00b7>a)\\k<a\u00b7>", "a\u00b7", "aa"},
+		{"(?<a\u200cb>a)\\k<a\u200cb>", "a\u200cb", "aa"},
+		{"(?<_\u0300>a)\\k<_\u0300>", "_\u0300", "aa"},
+		{`(?<\u02b0>a)\k<\u02b0>`, "\u02b0", "aa"},
+	}
+	for _, opts := range []RegexOptions{ECMAScript, ECMAScript | Unicode} {
+		for _, tc := range validCases {
+			t.Run(fmt.Sprintf("valid/%#x/%s", opts, tc.pattern), func(t *testing.T) {
+				re, err := Compile(`^`+tc.pattern+`$`, opts)
+				if err != nil {
+					t.Fatalf("Compile(%q, %#x) failed: %v", tc.pattern, opts, err)
+				}
+				m, err := re.FindStringMatch(tc.input)
+				if err != nil || m == nil {
+					t.Fatalf("FindStringMatch(%q) = %v, %v; want match", tc.input, m, err)
+				}
+				if got := m.GroupByName(tc.groupName).String(); got != "a" {
+					t.Fatalf("GroupByName(%q) = %q; want %q", tc.groupName, got, "a")
+				}
+			})
+		}
+	}
+}
