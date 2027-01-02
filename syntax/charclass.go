@@ -759,7 +759,10 @@ func canonicalUnicodeCatName(catName string) (string, bool) {
 
 	normalized := normalizeUnicodeCategoryAlias(catName)
 	if canonical, ok := unicodeSupportedPropertyAliases[normalized]; ok {
-		return canonical, true
+		// Enumerated properties such as Sentence_Break need a value.
+		if _, ok := lookupUnicodeCategory(canonical); ok {
+			return canonical, true
+		}
 	}
 	if canonical, ok := unicodeBarePropertyValueAliases[normalized]; ok {
 		return canonical, true
