@@ -559,13 +559,32 @@ func IsLineBreak(options RegexOptions, r rune) bool {
 	return r == '\n'
 }
 
+// IsECMAIdentifierStartChar reports whether r is a valid ECMAScript RegExpIdentifierStart
+// code point (UAX #31 ID_Start, plus '$' and '_').
 func IsECMAIdentifierStartChar(r rune) bool {
-	return r == '$' || r == '_' || unicode.In(r, unicode.L, unicode.Nl, unicode.Other_ID_Start)
+	if r == '$' || r == '_' {
+		return true
+	}
+	// UAX #31 ID_Start subtracts Pattern_Syntax and Pattern_White_Space
+	// (e.g., U+2E2F VERTICAL TILDE, which is Lm and Pattern_Syntax).
+	// No ASCII rune in L/Nl/Other_ID_Start is in either excluded set.
+	if r >= 0x80 && unicode.In(r, unicode.Pattern_Syntax, unicode.Pattern_White_Space) {
+		return false
+	}
+	return unicode.In(r, unicode.L, unicode.Nl, unicode.Other_ID_Start)
 }
 
+// IsECMAIdentifierChar reports whether r is a valid ECMAScript RegExpIdentifierPart
+// code point (UAX #31 ID_Continue, plus '$', '_', U+200C, and U+200D).
 func IsECMAIdentifierChar(r rune) bool {
-	return IsECMAIdentifierStartChar(r) || r == '\u200C' || r == '\u200D' ||
-		unicode.In(r, unicode.Mn, unicode.Mc, unicode.Nd, unicode.Pc, unicode.Other_ID_Continue)
+	if r == '$' || r == '_' || r == '\u200C' || r == '\u200D' {
+		return true
+	}
+	if r >= 0x80 && unicode.In(r, unicode.Pattern_Syntax, unicode.Pattern_White_Space) {
+		return false
+	}
+	return unicode.In(r, unicode.L, unicode.Nl, unicode.Other_ID_Start,
+		unicode.Mn, unicode.Mc, unicode.Nd, unicode.Pc, unicode.Other_ID_Continue)
 }
 
 // SingletonChar will return the char from the first range without validation.
